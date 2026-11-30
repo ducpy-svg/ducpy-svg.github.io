@@ -2,7 +2,7 @@
   'use strict';
 
   var L = window.OceanLogic;
-  var APP_TITLE = 'Ocean EDU - Student management list (Unofficial) ver 1.6.2';
+  var APP_TITLE = 'Ocean EDU - Student management list (Unofficial) ver 1.7.0';
   var SUGGEST_URL = 'https://script.google.com/macros/s/AKfycbyNFHdMszhrmqyfXDHSDi2ti51y5_Ib3kiXgA5cGzcPkWLboUJSnPYJ5xwikb9N-fLOkg/exec';
   var PRIMARY_IDS = ['ocean', 'sky', 'teal', 'green', 'lime', 'amber', 'orange', 'coral', 'rose', 'violet', 'indigo', 'slate'];
   var SKIN_BOOK = [
@@ -148,11 +148,14 @@
     curriculumMonth: '',
     curriculumCmOpen: false,
     curriculumPendingOpen: false,
+    bookGapDraft: null,
     curriculumLayout: 'cards',
     curriculumSort: 'level',
     curriculumQuery: '',
     bookPick: {},
+    bookCols: {},
     bookFold: '',
+    bookMenu: '',
     skinFold: '',
     skinPeek: '',
     dashMonth: '',
@@ -352,7 +355,15 @@
         'Ocean EDU - Student management list (Unofficial) ver 1.5.12',
         'Ocean EDU - Student management list (Unofficial) ver 1.5.13',
         'Ocean EDU - Student management list (Unofficial) ver 1.6.0',
-        'Ocean EDU - Student management list (Unofficial) ver 1.6.1'
+        'Ocean EDU - Student management list (Unofficial) ver 1.6.1',
+        'Ocean EDU - Student management list (Unofficial) ver 1.6.2',
+        'Ocean EDU - Student management list (Unofficial) ver 1.6.3',
+        'Ocean EDU - Student management list (Unofficial) ver 1.6.4',
+        'Ocean EDU - Student management list (Unofficial) ver 1.6.5',
+        'Ocean EDU - Student management list (Unofficial) ver 1.6.6',
+        'Ocean EDU - Student management list (Unofficial) ver 1.6.7',
+        'Ocean EDU - Student management list (Unofficial) ver 1.6.8',
+        'Ocean EDU - Student management list (Unofficial) ver 1.6.9'
       ];
       if (!state.settings.title || legacyTitle.indexOf(state.settings.title) >= 0) state.settings.title = APP_TITLE;
       delete state.settings.supabaseUrl;
@@ -361,6 +372,7 @@
       if (state.settings.theme !== 'night') state.settings.theme = 'day';
       if (PRIMARY_IDS.indexOf(state.settings.primary) < 0) state.settings.primary = 'ocean';
       state.classes = normalizeClasses(raw.classes);
+      state.settings.bookGap = L.bookGapFromUnpaid(state.classes);
       if (!state.settings.classesSavedAt) state.settings.classesSavedAt = state.settings.savedAt || '';
       state.announcements = Array.isArray(raw.announcements) ? raw.announcements : [];
       state.announcements.forEach(function (item) {
@@ -429,14 +441,19 @@
       if (!Array.isArray(cls.students)) cls.students = [];
       if (!Array.isArray(cls.schedule)) cls.schedule = [];
       if (!Array.isArray(cls.scheduleRevisions)) cls.scheduleRevisions = [];
+      function keepSlot(slot) {
+        var next = { dow: Number(slot && slot.dow), start: String(slot && slot.start || ''), end: String(slot && slot.end || '') };
+        var fet = String(slot && slot.fet || '').trim();
+        if (fet) next.fet = fet;
+        return next;
+      }
+      cls.schedule = cls.schedule.map(keepSlot).filter(function (slot) { return !isNaN(slot.dow) && slot.start && slot.end; });
       cls.scheduleRevisions = cls.scheduleRevisions.filter(function (rev) {
         return rev && rev.from && Array.isArray(rev.slots);
       }).map(function (rev) {
         return {
           from: String(rev.from).slice(0, 10),
-          slots: rev.slots.map(function (slot) {
-            return { dow: Number(slot.dow), start: String(slot.start || ''), end: String(slot.end || '') };
-          }).filter(function (slot) { return !isNaN(slot.dow) && slot.start && slot.end; })
+          slots: rev.slots.map(keepSlot).filter(function (slot) { return !isNaN(slot.dow) && slot.start && slot.end; })
         };
       }).sort(function (a, b) { return a.from.localeCompare(b.from); });
       var fets = {};
@@ -1130,6 +1147,7 @@
       }
       applyRemarkBook(remoteRemarks);
       applyRemarkBook(diskRemarks);
+      try { L.adoptOrderNotes(state.classes); } catch (ignoreAdopt) {}
       if ((remoteRemarks && remoteRemarks.kind === 'ocean-edu-remarks') || (diskRemarks && diskRemarks.kind === 'ocean-edu-remarks')) {
         remarkNote = 'Đã đọc ocean-edu-remarks.json. Thẻ nhận xét và nội dung nhận xét lấy từ file này.';
       }
@@ -1490,13 +1508,108 @@
 
   function isBsa() { return roleKey() === 'bsa'; }
 
+  var ACCESS_BOOK = [
+    { id: 'classes', letter: 'A', label: 'Mục A', tables: [{ id: 'roster', label: 'Danh sách lớp' }, { id: 'students', label: 'Danh sách học viên' }] },
+    { id: 'schedule', letter: 'B', label: 'Mục B', tables: [{ id: 'week', label: 'Bảng lịch tuần' }, { id: 'soa', label: 'Giờ SOA trên lịch' }] },
+    { id: 'homework', letter: 'C', label: 'Mục C', tables: [{ id: 'attend', label: 'Bảng chuyên cần' }, { id: 'groups', label: 'Nhóm hoàn thành' }] },
+    { id: 'feed', letter: 'D', label: 'Mục D', tables: [{ id: 'posts', label: 'Thông báo nhân sự' }, { id: 'suggest', label: 'Đề xuất' }] },
+    { id: 'archive', letter: 'E', label: 'Mục E', tables: [{ id: 'official', label: 'Official đang học' }, { id: 'old', label: 'Học viên cũ' }] },
+    { id: 'curriculum', letter: 'F', label: 'Mục F', tables: [{ id: 'price', label: 'Bảng giá' }, { id: 'sales', label: 'Doanh số bán sách' }, { id: 'classbook', label: 'Giáo trình của lớp' }, { id: 'gap', label: 'Lệch kho' }] },
+    { id: 'exam', letter: 'G', label: 'Mục G', tables: [{ id: 'rounds', label: 'Danh sách đợt thi' }, { id: 'scores', label: 'Điểm và đánh giá' }] },
+    { id: 'staff', letter: 'H', label: 'Mục H', tables: [{ id: 'teaching', label: 'Giờ Teaching' }, { id: 'soa', label: 'Giờ SOA' }] },
+    { id: 'dictionary', letter: 'I', label: 'Mục I', tables: [{ id: 'lookup', label: 'Tra từ' }, { id: 'translate', label: 'Dịch câu' }] },
+    { id: 'personnel', letter: 'J', label: 'Mục J', tables: [{ id: 'people', label: 'Danh sách nhân sự' }, { id: 'accounts', label: 'Tài khoản' }] },
+    { id: 'care', letter: 'K', label: 'Mục K', tables: [{ id: 'board', label: 'Bảng tương tác' }, { id: 'rank', label: 'Mức hiệu quả' }] },
+    { id: 'remarks', letter: 'L', label: 'Mục L', tables: [{ id: 'folders', label: 'Thư mục lớp' }, { id: 'slips', label: 'Phiếu nhận xét' }] }
+  ];
+
+  function accessScreen(screen) {
+    if (screen === 'class' || screen === 'profile') return 'classes';
+    if (screen === 'homework-class') return 'homework';
+    if (screen === 'remark-read') return 'remarks';
+    return screen || '';
+  }
+
+  function accessSpec(screenId) {
+    for (var i = 0; i < ACCESS_BOOK.length; i++) if (ACCESS_BOOK[i].id === screenId) return ACCESS_BOOK[i];
+    return null;
+  }
+
+  function accessDefault(role, screenId) {
+    var view = true;
+    if (role === 'bsa') view = screenId === 'classes' || screenId === 'curriculum' || screenId === 'personnel' || screenId === 'care' || screenId === 'remarks';
+    var exportOn = role === 'commenter' && (screenId === 'classes' || screenId === 'schedule' || screenId === 'homework' || screenId === 'curriculum' || screenId === 'care' || screenId === 'remarks');
+    var see = {};
+    var change = {};
+    var spec = accessSpec(screenId);
+    (spec ? spec.tables : []).forEach(function (table) {
+      see[table.id] = !(screenId === 'feed' && table.id === 'suggest' && role !== 'commenter');
+      change[table.id] = false;
+    });
+    return { view: !!view, export: !!exportOn, data: true, edit: false, see: see, change: change };
+  }
+
+  function accessFor(role, screenId) {
+    var base = accessDefault(role, screenId);
+    var book = state.settings && state.settings.roleAccess;
+    var row = book && book[role] && book[role][screenId];
+    if (!row || typeof row !== 'object' || Array.isArray(row)) return base;
+    var see = {};
+    var change = {};
+    Object.keys(base.see).forEach(function (id) { see[id] = base.see[id]; });
+    Object.keys(base.change).forEach(function (id) { change[id] = base.change[id]; });
+    if (row.see && typeof row.see === 'object') {
+      Object.keys(see).forEach(function (id) { if (row.see[id] != null) see[id] = !!row.see[id]; });
+    }
+    if (row.change && typeof row.change === 'object') {
+      Object.keys(change).forEach(function (id) { if (row.change[id] != null) change[id] = !!row.change[id]; });
+    }
+    return {
+      view: row.view == null ? base.view : !!row.view,
+      export: row.export == null ? base.export : !!row.export,
+      data: row.data == null ? base.data : !!row.data,
+      edit: row.edit == null ? base.edit : !!row.edit,
+      see: see,
+      change: change
+    };
+  }
+
   function screenAllowed(screen) {
-    if (!isBsa()) return true;
-    return screen === 'menu' || screen === 'classes' || screen === 'class' || screen === 'curriculum' || screen === 'personnel' || screen === 'care' || screen === 'remarks' || screen === 'remark-read';
+    if (!ui.user) return screen === 'login' || screen === 'menu';
+    if (roleKey() === 'admin') return true;
+    if (!screen || screen === 'menu' || screen === 'login') return true;
+    var id = accessScreen(screen);
+    if (!accessSpec(id)) return true;
+    return !!accessFor(roleKey(), id).view;
   }
 
   function canEdit() { return roleKey() === 'admin'; }
   function canMark() { return roleKey() === 'admin' || roleKey() === 'commenter'; }
+
+  function may(screenId, tableId) {
+    if (roleKey() === 'admin') return true;
+    if (!ui.user) return false;
+    var row = accessFor(roleKey(), accessScreen(screenId));
+    if (!row.view || !row.edit) return false;
+    if (row.change && row.change[tableId] === false) return false;
+    return true;
+  }
+
+  function canSeeTable(screenId, tableId) {
+    if (roleKey() === 'admin') return true;
+    if (!ui.user) return false;
+    var row = accessFor(roleKey(), accessScreen(screenId));
+    if (!row.view || !row.data) return false;
+    if (row.see && row.see[tableId] === false) return false;
+    return true;
+  }
+
+  function canExportScreen(screenId) {
+    if (roleKey() === 'admin') return true;
+    if (!ui.user) return false;
+    var row = accessFor(roleKey(), accessScreen(screenId || 'classes'));
+    return !!(row.view && row.export);
+  }
 
   function defaultPerms(role) {
     var on = role === 'commenter';
@@ -1523,10 +1636,16 @@
     };
   }
 
-  function canExportClasses() { return !!(currentAccount() && accountPerms(currentAccount()).exportClasses); }
+  function canExportClasses() { return canExportScreen('classes'); }
 
-  function fileExportButtons(act) {
-    if (!canExportClasses()) return '';
+  function fileExportButtons(act, screenId) {
+    var screen = screenId || 'classes';
+    if (!screenId && act === 'export-homework') screen = 'homework';
+    else if (!screenId && act === 'export-care') screen = 'care';
+    else if (!screenId && act === 'export-remarks') screen = 'remarks';
+    else if (!screenId && act === 'export-curriculum') screen = 'curriculum';
+    else if (!screenId && act === 'export-schedule') screen = 'schedule';
+    if (!canExportScreen(screen)) return '';
     return '<div class="btn-row">' +
       '<button type="button" class="btn" data-act="' + act + '" data-kind="xlsx">Excel</button>' +
       '<button type="button" class="btn" data-act="' + act + '" data-kind="pdf">PDF</button>' +
@@ -1542,8 +1661,13 @@
     if (!who) return 'Mã học viên đã tồn tại.';
     return 'Mã học viên đã tồn tại. Mã này của ' + who + '.';
   }
-  function canExportHomework() { return !!(currentAccount() && accountPerms(currentAccount()).exportHomework); }
-  function canSuggest() { return !!(currentAccount() && accountPerms(currentAccount()).suggest); }
+  function canExportHomework() { return canExportScreen('homework'); }
+  function canSuggest() {
+    if (roleKey() === 'admin') return true;
+    if (!ui.user) return false;
+    var row = accessFor(roleKey(), 'feed');
+    return !!(row.view && row.data && row.see.suggest !== false);
+  }
 
   function roleLabel(role) {
     if (role === 'admin') return 'ADMIN';
@@ -2459,10 +2583,58 @@
     el.style.left = Math.round(bird.x) + 'px';
     el.style.top = Math.round(bird.y) + 'px';
     el.classList.toggle('face-left', bird.dx < 0);
+    el.classList.toggle('is-drag', !!bird.drag);
     var key = bird.phase + '|' + bird.line + '|' + bird.done + '|' + bird.queue.length;
     if (el.getAttribute('data-bubble') !== key) {
       el.setAttribute('data-bubble', key);
       el.querySelector('.penguin-bubble').innerHTML = penguinBubble(bird);
+    }
+    placePenguinBubble(el);
+  }
+
+  function placePenguinBubble(el) {
+    var bubble = el.querySelector('.penguin-bubble');
+    if (!bubble) return;
+    var text = String(bubble.textContent || '').trim();
+    bubble.style.left = '50%';
+    bubble.style.right = 'auto';
+    bubble.style.transform = 'translateX(-50%)';
+    if (!text) {
+      bubble.style.top = 'auto';
+      bubble.style.bottom = '72px';
+      return;
+    }
+    var host = el.getBoundingClientRect();
+    var margin = 8;
+    var above = host.top - margin;
+    var below = (window.innerHeight || 600) - host.bottom - margin;
+    if (below > above) {
+      bubble.style.top = '70px';
+      bubble.style.bottom = 'auto';
+    } else {
+      bubble.style.top = 'auto';
+      bubble.style.bottom = '72px';
+    }
+    var rect = bubble.getBoundingClientRect();
+    var limit = window.innerWidth || 800;
+    var dx = 0;
+    if (rect.left < margin) dx = margin - rect.left;
+    if (rect.right > limit - margin) dx -= rect.right - (limit - margin);
+    if (dx) bubble.style.transform = 'translateX(calc(-50% + ' + Math.round(dx) + 'px))';
+    rect = bubble.getBoundingClientRect();
+    if (rect.top < margin) {
+      bubble.style.top = '70px';
+      bubble.style.bottom = 'auto';
+    }
+    rect = bubble.getBoundingClientRect();
+    if (rect.bottom > (window.innerHeight || 600) - margin && host.top > rect.height + margin) {
+      bubble.style.top = 'auto';
+      bubble.style.bottom = '72px';
+      rect = bubble.getBoundingClientRect();
+      dx = 0;
+      if (rect.left < margin) dx = margin - rect.left;
+      if (rect.right > limit - margin) dx -= rect.right - (limit - margin);
+      bubble.style.transform = dx ? 'translateX(calc(-50% + ' + Math.round(dx) + 'px))' : 'translateX(-50%)';
     }
   }
 
@@ -2473,10 +2645,53 @@
     node.textContent = L.penguinRate(book.items, new Date()) + '%';
   }
 
-  function spawnPenguinBirds(now) {
-    var book = readPenguinDay();
+  function penguinBounds() {
     var width = Math.max(320, window.innerWidth || 800);
     var height = Math.max(320, window.innerHeight || 600);
+    return {
+      minX: 12,
+      maxX: Math.max(28, width - 100),
+      minY: 78,
+      maxY: Math.max(100, height - 168)
+    };
+  }
+
+  function penguinClearSpot() {
+    var box = penguinBounds();
+    var spanX = Math.max(1, box.maxX - box.minX);
+    var spanY = Math.max(1, box.maxY - box.minY);
+    var x = box.minX + Math.random() * spanX;
+    var y = box.minY + Math.random() * spanY;
+    var n;
+    for (n = 0; n < 8; n++) {
+      var crowded = false;
+      penguinBirds.forEach(function (other) {
+        if (Math.abs(other.x - x) < 96 && Math.abs(other.y - y) < 84) crowded = true;
+      });
+      if (!crowded) break;
+      x = box.minX + Math.random() * spanX;
+      y = box.minY + Math.random() * spanY;
+    }
+    return { x: x, y: y };
+  }
+
+  function penguinAim(bird) {
+    var box = penguinBounds();
+    var insetX = Math.min(72, Math.max(8, (box.maxX - box.minX) * 0.2));
+    var insetY = Math.min(64, Math.max(8, (box.maxY - box.minY) * 0.2));
+    var minX = box.minX + insetX;
+    var maxX = box.maxX - insetX;
+    var minY = box.minY + insetY;
+    var maxY = box.maxY - insetY;
+    if (maxX <= minX) { minX = box.minX; maxX = box.maxX; }
+    if (maxY <= minY) { minY = box.minY; maxY = box.maxY; }
+    bird.tx = minX + Math.random() * Math.max(1, maxX - minX);
+    bird.ty = minY + Math.random() * Math.max(1, maxY - minY);
+    bird.retarget = Date.now() + 2200 + Math.floor(Math.random() * 3800);
+  }
+
+  function spawnPenguinBirds(now) {
+    var book = readPenguinDay();
     (state.classes || []).forEach(function (cls) {
       L.activeSessions(cls, now).forEach(function (ses) {
         var id = String(cls.id) + '-' + String(ses.key).replace(/[^a-zA-Z0-9_-]/g, '');
@@ -2491,6 +2706,7 @@
           });
           if (!have) book.items.push({ bird: id, classId: cls.id, stuId: stu.id, end: deadline, done: false });
         });
+        var spot = penguinClearSpot();
         penguinBirds.push({
           id: id,
           classId: cls.id,
@@ -2505,10 +2721,16 @@
           line: '',
           lineUntil: 0,
           tag: 'uncategorized',
-          x: 24 + (penguinBirds.length * 96) % Math.max(120, width - 120),
-          y: 88 + (penguinBirds.length * 36) % Math.max(80, height - 220),
-          dx: (penguinBirds.length % 2 ? 1 : -1) * (2 + Math.random() * 2),
-          dy: (Math.random() > 0.5 ? 1 : -1) * (1 + Math.random())
+          taps: 0,
+          tapAt: 0,
+          drag: false,
+          x: spot.x,
+          y: spot.y,
+          tx: null,
+          ty: null,
+          retarget: 0,
+          dx: Math.random() > 0.5 ? 2 : -2,
+          dy: Math.random() > 0.5 ? 1.4 : -1.4
         });
       });
     });
@@ -2516,15 +2738,35 @@
   }
 
   function movePenguin(bird, now) {
-    if (bird.phase === 'dialog' || bird.phase === 'bye' || bird.phase === 'ask') return;
-    var width = window.innerWidth || 800;
-    var height = window.innerHeight || 600;
+    if (bird.drag || bird.phase === 'dialog' || bird.phase === 'bye' || bird.phase === 'ask') return;
+    var box = penguinBounds();
+    if (bird.tx == null || bird.ty == null || !bird.retarget || now >= bird.retarget) penguinAim(bird);
+    var dx = bird.tx - bird.x;
+    var dy = bird.ty - bird.y;
+    var dist = Math.sqrt(dx * dx + dy * dy);
+    if (dist < 6) {
+      penguinAim(bird);
+      return;
+    }
+    var speed = Math.min(3.2, dist);
+    bird.dx = dx / dist * speed;
+    bird.dy = dy / dist * speed;
     bird.x += bird.dx;
     bird.y += bird.dy;
-    if (bird.x < 8 || bird.x > width - 80) bird.dx *= -1;
-    if (bird.y < 70 || bird.y > height - 150) bird.dy *= -1;
-    if (Math.random() < 0.02) bird.dx = (Math.random() > 0.5 ? 1 : -1) * (2 + Math.random() * 2);
-    if (Math.random() < 0.02) bird.dy = (Math.random() > 0.5 ? 1 : -1) * (1 + Math.random());
+    var hit = false;
+    if (bird.x < box.minX) { bird.x = box.minX; hit = true; }
+    if (bird.x > box.maxX) { bird.x = box.maxX; hit = true; }
+    if (bird.y < box.minY) { bird.y = box.minY; hit = true; }
+    if (bird.y > box.maxY) { bird.y = box.maxY; hit = true; }
+    var edgeX = bird.x <= box.minX + 1 || bird.x >= box.maxX - 1;
+    var edgeY = bird.y <= box.minY + 1 || bird.y >= box.maxY - 1;
+    if (hit || (edgeX && edgeY)) {
+      if (edgeX && edgeY) {
+        bird.x = (box.minX + box.maxX) / 2;
+        bird.y = (box.minY + box.maxY) / 2;
+      }
+      penguinAim(bird);
+    }
     if (bird.until && now >= bird.until) {
       bird.phase = 'ask';
       bird.line = '';
@@ -2548,6 +2790,7 @@
 
   function ensurePenguin() {
     if (!canEdit()) return;
+    bindPenguinPointer();
     penguinLayer();
     paintPenguinRate();
     if (penguinTimer) return;
@@ -2593,6 +2836,161 @@
       if (!item || !item.done) return stu;
     }
     return null;
+  }
+
+  function penguinExtraStudent(bird) {
+    var cls = findClass(bird.classId);
+    if (!cls) return null;
+    var month = L.monthKey(new Date());
+    var used = {};
+    (bird.queue || []).forEach(function (stu) { if (stu && stu.id) used[stu.id] = true; });
+    var fresh = [];
+    var rest = [];
+    (cls.students || []).forEach(function (stu) {
+      if (!stu || used[stu.id] || !studentInputOpen(cls, stu)) return;
+      var has = (stu.remarks || []).some(function (item) {
+        return item && item.tag && item.tag !== 'uncategorized' && remarkInMonth(item, month);
+      });
+      var row = { id: stu.id, name: String(stu.name || ''), code: String(stu.code || ''), englishName: String(stu.englishName || '') };
+      (has ? rest : fresh).push(row);
+    });
+    var pool = fresh.concat(rest);
+    if (!pool.length) return null;
+    return pool[Math.floor(Math.random() * pool.length)];
+  }
+
+  function penguinForceStudent(bird) {
+    if (!bird || bird.phase === 'gone' || bird.phase === 'dialog') return;
+    bird.until = 0;
+    bird.line = '';
+    bird.lineUntil = 0;
+    if (bird.phase === 'bye') bird.phase = 'wander';
+    if (!penguinNext(bird)) {
+      var extra = penguinExtraStudent(bird);
+      if (!extra) {
+        toast('Lớp này không còn học viên để nhận xét.');
+        return;
+      }
+      bird.queue.push(extra);
+      var book = readPenguinDay();
+      book.items.push({ bird: bird.id, classId: bird.classId, stuId: extra.id, end: bird.deadline, done: false });
+      book.finished = (book.finished || []).filter(function (id) { return id !== bird.id; });
+      writePenguinDay(book);
+      paintPenguinRate();
+    }
+    openPenguinDialog(bird);
+  }
+
+  function penguinTap(bird) {
+    if (!bird || bird.phase === 'gone' || bird.phase === 'dialog') return;
+    var now = Date.now();
+    if (!bird.tapAt || now - bird.tapAt > 1000) bird.taps = 0;
+    bird.taps = (bird.taps || 0) + 1;
+    bird.tapAt = now;
+    if (bird.taps < 3) return;
+    bird.taps = 0;
+    penguinForceStudent(bird);
+  }
+
+  var penguinDrag = null;
+  var penguinPointerOn = false;
+
+  function bindPenguinPointer() {
+    if (penguinPointerOn) return;
+    penguinPointerOn = true;
+    document.addEventListener('pointerdown', penguinPointerDown);
+    document.addEventListener('pointermove', penguinPointerMove);
+    document.addEventListener('pointerup', penguinPointerUp);
+    document.addEventListener('pointercancel', penguinPointerUp);
+  }
+
+  function penguinFromFace(target) {
+    if (!target || !target.closest) return null;
+    if (target.closest('[data-act]')) return null;
+    var face = target.closest('.penguin-face');
+    if (!face) return null;
+    var el = face.closest('.penguin');
+    if (!el) return null;
+    for (var i = 0; i < penguinBirds.length; i++) {
+      if (penguinDomId(penguinBirds[i].id) === el.id) return penguinBirds[i];
+    }
+    return null;
+  }
+
+  function penguinPointerDown(e) {
+    if (!penguinOn || !e.isPrimary) return;
+    var bird = penguinFromFace(e.target);
+    if (!bird || bird.phase === 'gone') return;
+    if (penguinDrag && penguinDrag.timer) clearTimeout(penguinDrag.timer);
+    var drag = {
+      bird: bird,
+      pointer: e.pointerId,
+      sx: e.clientX,
+      sy: e.clientY,
+      ox: bird.x,
+      oy: bird.y,
+      holding: false,
+      moved: false,
+      timer: null
+    };
+    drag.timer = setTimeout(function () {
+      if (penguinDrag !== drag) return;
+      drag.holding = true;
+      bird.drag = true;
+      var el = document.getElementById(penguinDomId(bird.id));
+      if (el) el.classList.add('is-drag');
+      syncPenguinBird(bird);
+    }, 280);
+    penguinDrag = drag;
+    var host = e.target.closest ? e.target.closest('.penguin') : null;
+    if (host && host.setPointerCapture) {
+      try { host.setPointerCapture(e.pointerId); } catch (errCap) {}
+    }
+    e.preventDefault();
+  }
+
+  function penguinPointerMove(e) {
+    var drag = penguinDrag;
+    if (!drag || e.pointerId !== drag.pointer) return;
+    var dx = e.clientX - drag.sx;
+    var dy = e.clientY - drag.sy;
+    if (!drag.holding) {
+      if (Math.abs(dx) > 10 || Math.abs(dy) > 10) drag.moved = true;
+      return;
+    }
+    var box = penguinBounds();
+    var bird = drag.bird;
+    bird.x = Math.min(box.maxX, Math.max(box.minX, drag.ox + dx));
+    bird.y = Math.min(box.maxY, Math.max(box.minY, drag.oy + dy));
+    bird.tx = null;
+    bird.ty = null;
+    bird.retarget = 0;
+    var stepX = bird.x - drag.ox;
+    var stepY = bird.y - drag.oy;
+    if (Math.abs(stepX) + Math.abs(stepY) > 1) {
+      bird.dx = stepX;
+      bird.dy = stepY;
+    }
+    syncPenguinBird(bird);
+    e.preventDefault();
+  }
+
+  function penguinPointerUp(e) {
+    var drag = penguinDrag;
+    if (!drag || e.pointerId !== drag.pointer) return;
+    clearTimeout(drag.timer);
+    penguinDrag = null;
+    var bird = drag.bird;
+    bird.drag = false;
+    var el = document.getElementById(penguinDomId(bird.id));
+    if (el) el.classList.remove('is-drag');
+    if (drag.holding) {
+      penguinAim(bird);
+      syncPenguinBird(bird);
+      return;
+    }
+    if (drag.moved) return;
+    penguinTap(bird);
   }
 
   function closePenguinDialog() {
@@ -3251,8 +3649,8 @@
       '<label class="field dash-month"><span>Tháng</span><input id="care-month" type="month" value="' + esc(month) + '"></label>' +
       '<p class="help">Rê chuột vào ô để xem loại thẻ. Bấm ô để xem chi tiết. Admin chọn trạng thái. Reissue và Urgent cần nội dung trước khi xác nhận. Cuối dòng là mức hiệu quả của tổng phần trăm trong tháng.</p>' +
       fileExportButtons('export-care') +
-      (canExportClasses() ? '<p class="help">Xuất tháng đang mở. Ô None là tuần chưa tương tác. Excel ghi tên trạng thái và nội dung. Ảnh, PDF và bản in giữ màu ô trên màn hình.</p>' : '') +
-      '<div class="table-wrap"><table class="care-table"><thead><tr><th>Học viên</th><th>Mã</th>' + head + '<th>Hiệu quả</th></tr></thead><tbody>' +
+      (canExportScreen('care') ? '<p class="help">Xuất tháng đang mở. Ô None là tuần chưa tương tác. Excel ghi tên trạng thái và nội dung. Ảnh, PDF và bản in giữ màu ô trên màn hình.</p>' : '') +
+      '<div class="table-wrap" data-access-view="care.board"><table class="care-table"><thead><tr><th>Học viên</th><th>Mã</th>' + head + '<th data-access-view="care.rank">Hiệu quả</th></tr></thead><tbody>' +
       (rows || '<tr><td colspan="' + (3 + weeks.length) + '">Chưa có học viên.</td></tr>') + '</tbody></table></div>' + modalHtml());
   }
 
@@ -3269,19 +3667,19 @@
     }).join('');
     var body = '<p><b>' + esc(spec.label) + '</b> · +' + spec.pct + '%</p><p>' + esc(spec.tip) + '</p>' +
       (note ? '<p>' + esc(note) + '</p>' : '<p class="muted">Chưa có nội dung chi tiết.</p>');
-    if (canEdit()) {
+    if (may('care', 'board')) {
       body += '<label class="field"><span>Trạng thái</span><select id="care-status">' + options + '</select></label>' +
         '<label class="field"><span>Nội dung chi tiết</span><textarea id="care-note">' + esc(note) + '</textarea></label>' +
         '<p class="help">Reissue và Urgent cần ghi nội dung trước khi xác nhận. Chuyển hai trạng thái này sang trạng thái khác sẽ xóa nội dung chi tiết.</p>';
     }
-    var foot = canEdit()
+    var foot = may('care', 'board')
       ? '<button type="button" class="btn btn-primary" data-act="care-save">Xác nhận</button><button type="button" class="btn" data-act="close-modal">Hủy</button>'
       : '<button type="button" class="btn" data-act="close-modal">Đóng</button>';
     return modalShell(modal.weekLabel || 'Tuần', body, foot);
   }
 
   function saveCareCell() {
-    if (deny(canEdit()) || !ui.modal || ui.modal.type !== 'care-cell') return;
+    if (deny(may('care', 'board')) || !ui.modal || ui.modal.type !== 'care-cell') return;
     var found = findStudent(ui.modal.stuId);
     if (!found) return;
     if (!studentInputOpen(found.cls, found.stu)) {
@@ -3559,7 +3957,7 @@
 
   function remarkEditorHtml() {
     var ed = ui.remarkEditor;
-    if (!ed || !canEdit()) return '';
+    if (!ed || !may('remarks', 'slips')) return '';
     var spec = remarkTagInfo(ed.tag) || remarkTagInfo('uncategorized');
     var cls = findClass(ed.classId);
     var ids = ed.stuIds && ed.stuIds.length ? ed.stuIds : (ed.stuId ? [ed.stuId] : []);
@@ -3656,7 +4054,7 @@
       (sessions.length ? '<div class="btn-row remark-bulk-row"><button type="button" class="btn" data-act="remark-select-all">Chọn toàn bộ</button><button type="button" class="btn btn-primary" data-act="remark-assign">Gán chung</button></div>' : '') +
       remarkLegendHtml() +
       fileExportButtons('export-remarks') +
-      (canExportClasses() ? '<p class="help">Xuất nhận xét đã lưu của lớp này.</p>' : '') +
+      (canExportScreen('remarks') ? '<p class="help">Xuất nhận xét đã lưu của lớp này.</p>' : '') +
       roster) + remarkEditorHtml();
   }
 
@@ -3685,16 +4083,16 @@
       '<label class="field dash-month"><span>Tháng</span><input id="remark-month" type="month" value="' + esc(month) + '"></label>' +
       '<p class="help">Mỗi lớp là một thẻ ghi chú thu gọn. Bấm lớp để xem theo ngày. Thẻ Chưa nhận xét không hiện.</p>' +
       fileExportButtons('export-remarks') +
-      (canExportClasses() ? '<p class="help">Mở một lớp rồi xuất nhận xét chưa xem của lớp đó.</p>' : '') +
-      '<div class="remark-board" data-scroll-keep="remark-board">' + (blocks || '<p class="muted">Chưa có nhận xét trong tháng này.</p>') + '</div>');
+      (canExportScreen('remarks') ? '<p class="help">Mở một lớp rồi xuất nhận xét chưa xem của lớp đó.</p>' : '') +
+      '<div class="remark-board" data-scroll-keep="remark-board" data-access-view="remarks.slips">' + (blocks || '<p class="muted">Chưa có nhận xét trong tháng này.</p>') + '</div>');
   }
 
   function viewRemarks() {
-    if (!canEdit()) return viewRemarkReader();
+    if (!may('remarks', 'slips')) return viewRemarkReader();
     if (!ui.remarkClassId) {
       return shell('<div class="section-head"><div><span class="nav-pair"><button type="button" class="btn" data-act="nav" data-screen="menu">← Menu</button>' + homeButton() + '</span><h2>Nhận xét học viên</h2></div></div>' +
         '<p class="help">Chọn một lớp trong thư mục, rồi nhận xét theo buổi.</p>' +
-        classBrowser('remarks'));
+        '<div data-access-view="remarks.folders">' + classBrowser('remarks') + '</div>');
     }
     var cls = findClass(ui.remarkClassId);
     if (!cls) { ui.remarkClassId = ''; ui.remarkSession = ''; return viewRemarks(); }
@@ -3702,7 +4100,7 @@
   }
 
   function confirmRemarkBulk() {
-    if (deny(canEdit())) return;
+    if (deny(may('remarks', 'slips'))) return;
     readRemarkDom();
     var draft = ui.remarkDraft;
     var text = String(draft && draft.bulk || '').trim();
@@ -3714,7 +4112,7 @@
   }
 
   function commitRemarks() {
-    if (deny(canEdit())) return;
+    if (deny(may('remarks', 'slips'))) return;
     readRemarkDom();
     var draft = ui.remarkDraft;
     var cls = findClass(draft && draft.classId);
@@ -3802,7 +4200,7 @@
   }
 
   function saveRemarkCard(btn) {
-    if (deny(canEdit())) return;
+    if (deny(may('remarks', 'slips'))) return;
     var ed = ui.remarkEditor;
     if (!ed) return;
     var classId = ed.classId || '';
@@ -3838,9 +4236,11 @@
 
   function viewMenu() {
     var stats = currentWeekStats(null);
-    var menuSpan = isBsa() ? 'A, F, J, K, L' : 'A–L';
+    var menuLetters = [];
+    ACCESS_BOOK.forEach(function (item) { if (screenAllowed(item.id)) menuLetters.push(item.letter); });
+    var menuSpan = menuLetters.join(', ') || '—';
     function menuCard(screen, html) {
-      if (isBsa() && screen !== 'classes' && screen !== 'curriculum' && screen !== 'personnel' && screen !== 'care' && screen !== 'remarks') return '';
+      if (!screenAllowed(screen)) return '';
       return html;
     }
     return shell(remarkTagHtml() + summaryHtml(stats) + dashboardHtml() +
@@ -4445,10 +4845,10 @@
     }).join('') : '<p class="muted">Chưa có đợt thi.</p>';
     return shell('<div class="section-head"><div><span class="nav-pair"><button type="button" class="btn" data-act="nav" data-screen="menu">← Menu</button>' + homeButton() + '</span>' +
       '<h2>Kỳ thi</h2><p class="meta">Mục G</p></div><div class="btn-row">' +
-      (canEdit() ? '<button type="button" class="btn btn-primary" data-act="exam-create">+ Tạo đợt thi</button>' : '') +
+      (may('exam', 'rounds') ? '<button type="button" class="btn btn-primary" data-act="exam-create">+ Tạo đợt thi</button>' : '') +
       '</div></div>' +
       '<p class="help">Mỗi đợt thi là một thư mục. Theo lớp lấy học viên chính thức và trial của các lớp được chọn. Chọn lọc thêm khoảng tuổi. Ngày thi chọn trên lịch tháng, có thể nhiều ngày. BI-ANNUAL lấy tiêu đề theo quý và năm tạo, mỗi lớp đúng hai buổi trong thời hạn: Paper test rồi Speaking test. Học bổng và học viên không thuộc hai nhóm đó được thêm sau bằng Thêm học viên test.</p>' +
-      '<div class="folder-grid">' + cards + '</div>');
+      '<div class="folder-grid" data-access-view="exam.rounds">' + cards + '</div>');
   }
 
   function examWizardView() {
@@ -4523,18 +4923,19 @@
     var rows = entry.students || [];
     if (!rows.length) return '<p class="help">Chưa có học viên trong thẻ này.</p>';
     var head = '<div class="exam-score-head"><span>Không thi</span><span>Học viên</span><span>Mã</span><span>Điểm</span><span>Đánh giá</span></div>';
-    return '<div class="exam-score-list">' + head + rows.map(function (stu) {
+    var scoreEdit = may('exam', 'scores');
+    return '<div class="exam-score-list" data-access-view="exam.scores">' + head + rows.map(function (stu) {
       var out = !!stu.out;
-      var box = canEdit()
+      var box = scoreEdit
         ? '<label class="checkline exam-out"><input type="checkbox" data-exam-out data-exam="' + esc(exam.id) + '" data-entry="' + esc(entry.classId) + '" data-stu="' + esc(stu.studentId) + '"' + (out ? ' checked' : '') + '> Không thi</label>'
         : '<span>' + (out ? 'Không thi' : '') + '</span>';
       var who = '<span class="exam-score-who"><b>' + esc(stu.name || '—') + '</b>' +
         (stu.englishName ? '<small>' + esc(stu.englishName) + '</small>' : '') +
         (stu.extra ? ' <span class="tag">Test</span>' : '') + '</span>';
-      var score = canEdit()
+      var score = scoreEdit
         ? '<input data-exam-score data-exam="' + esc(exam.id) + '" data-entry="' + esc(entry.classId) + '" data-stu="' + esc(stu.studentId) + '" value="' + esc(stu.score || '') + '"' + (out ? ' disabled' : '') + '>'
         : '<span>' + esc(stu.score || '—') + '</span>';
-      var review = canEdit()
+      var review = scoreEdit
         ? '<input data-exam-review data-exam="' + esc(exam.id) + '" data-entry="' + esc(entry.classId) + '" data-stu="' + esc(stu.studentId) + '" value="' + esc(stu.review || '') + '"' + (out ? ' disabled' : '') + '>'
         : '<span>' + esc(stu.review || '—') + '</span>';
       return '<div class="exam-score-row' + (out ? ' is-out' : '') + '">' + box + who + '<span class="exam-score-code">' + esc(stu.code || '—') + '</span>' + score + review + '</div>';
@@ -4840,7 +5241,7 @@
       }).join(', ');
       var students = entry.students || [];
       var outCount = students.filter(function (stu) { return stu && stu.out; }).length;
-      var extra = canEdit()
+      var extra = may('exam', 'rounds')
         ? '<label class="field"><span>Thêm học viên test</span><input data-exam-extra data-entry="' + esc(entry.classId) + '" placeholder="Tên hoặc mã trong lớp" autocomplete="off"></label>' +
           '<div class="rejoin-list" id="extra-' + esc(entry.classId) + '"></div>'
         : '';
@@ -4853,12 +5254,12 @@
     return shell('<div class="section-head"><div><span class="nav-pair"><button type="button" class="btn" data-act="exam-list">← Kỳ thi</button>' + homeButton() + '</span>' +
       '<h2>' + esc(exam.name) + '</h2><p class="meta">' + typeLabel + '</p>' + age + '</div></div>' +
       '<p class="help">Lịch trong thư mục xếp theo buổi sáng, trưa, chiều và tối. Lọc theo giáo viên FET, cấp độ và chương trình. Thẻ là lớp có buổi thi trong ngày. Danh sách điểm nằm gọn bên dưới, bấm tên lớp để mở.</p>' +
-      (canEdit() ? '<div class="btn-row"><button type="button" class="btn" data-act="exam-edit">Sửa lớp và lịch thi</button></div>' : '<p class="help">Tài khoản này chỉ xem điểm và đánh giá.</p>') +
+      (may('exam', 'rounds') ? '<div class="btn-row"><button type="button" class="btn" data-act="exam-edit">Sửa lớp và lịch thi</button></div>' : '<p class="help">Tài khoản này chỉ xem điểm và đánh giá.</p>') +
       chips + cards);
   }
 
   function viewExam() {
-    if (ui.examWizard && canEdit()) return examWizardView();
+    if (ui.examWizard && may('exam', 'rounds')) return examWizardView();
     if (ui.examId) return examDetailView();
     return examListView();
   }
@@ -4887,6 +5288,7 @@
   }
 
   function patchExamStudent(examId, classId, studentId, patch) {
+    if (!may('exam', 'scores')) return;
     var exam = findExam(examId);
     if (!exam) return;
     (exam.entries || []).forEach(function (entry) {
@@ -4988,7 +5390,9 @@
     if (!key) return;
     var current = L.bookOf(stu, level);
     var books = (current.books || []).map(function (item) {
-      return { status: item.status, statusAt: item.statusAt || '' };
+      var slot = { status: item.status, statusAt: item.statusAt || '' };
+      if (item && item.payNote) slot.payNote = item.payNote;
+      return slot;
     });
     while (books.length < 2) books.push({ status: 'not-bought', statusAt: '' });
     var stamp = new Date().toISOString();
@@ -4996,10 +5400,12 @@
       if (isNaN(index) || index < 0 || index > 5) return;
       while (books.length <= index) books.push({ status: 'not-bought', statusAt: '' });
       var prev = books[index];
-      books[index] = {
+      var next = {
         status: status,
         statusAt: status === prev.status ? (prev.statusAt || '') : stamp
       };
+      if (status === prev.status && prev.payNote) next.payNote = prev.payNote;
+      books[index] = next;
     }
     if (patch && Array.isArray(patch.books)) {
       patch.books.forEach(function (item, index) {
@@ -5010,13 +5416,19 @@
     } else if (patch && patch.bookStatus != null) {
       put(0, patch.bookStatus);
     }
+    var hold = current.orderHold || null;
+    if (patch && Object.prototype.hasOwnProperty.call(patch, 'orderHold')) hold = patch.orderHold;
+    var pecOn = !!current.pecOn;
+    if (patch && Object.prototype.hasOwnProperty.call(patch, 'pecOn')) pecOn = !!patch.pecOn;
     var next = L.normalizeBook({
       books: books,
       bookStatus: books[0].status,
       bookStatusAt: books[0].statusAt,
       pecMode: patch && patch.pecMode != null ? patch.pecMode : current.pecMode,
       pecUser: patch && patch.pecUser != null ? patch.pecUser : current.pecUser,
-      pecPass: patch && patch.pecPass != null ? patch.pecPass : current.pecPass
+      pecPass: patch && patch.pecPass != null ? patch.pecPass : current.pecPass,
+      orderHold: hold,
+      pecOn: pecOn
     });
     stu.curriculum[key] = next;
     if (!level.to) {
@@ -5025,10 +5437,16 @@
       stu.pecUser = next.pecUser;
       stu.pecPass = next.pecPass;
     }
+    refreshBookGap();
+  }
+
+  function refreshBookGap() {
+    if (!state.settings) state.settings = { theme: 'day', title: APP_TITLE };
+    state.settings.bookGap = L.bookGapFromUnpaid(state.classes);
   }
 
   function applyCurriculumPatch(studentId, patch, rerender) {
-    if (!canEdit()) return;
+    if (!may('curriculum', 'classbook')) return;
     var found = findStudent(studentId);
     var cls = findClass(ui.curriculumId);
     if (!found || !cls || found.cls.id !== cls.id) return;
@@ -5061,7 +5479,7 @@
       ['Focus on IELTS Foundation Coursebook', L.curriculumBooks('ielts-40')[0].price],
       ['IELTS Expert 4.5 – 8.0', L.curriculumBooks('ielts-45')[0].price]
     ];
-    return '<section class="price-board"><h3>Bảng giá giáo trình</h3>' +
+    return '<section class="price-board" data-access-view="curriculum.price"><h3>Bảng giá giáo trình</h3>' +
       '<div class="table-wrap"><table class="book-stats-table"><thead><tr><th>Giáo trình</th><th>Đơn giá</th></tr></thead><tbody>' +
       rows.map(function (row) {
         return '<tr><td>' + esc(row[0]) + '</td><td>' + esc(L.formatVnd(row[1])) + '</td></tr>';
@@ -5075,7 +5493,7 @@
     var pending = stats.pending || [];
     var body = '<table class="book-stats-table" id="book-sales"><thead><tr><th>Chỉ số</th><th>Số</th></tr></thead><tbody>' +
       '<tr><td>Số sách đã đóng phát trong tháng</td><td data-sale="paid-count">' + stats.soldBooks + '</td></tr>' +
-      '<tr><td>Số sách còn nợ</td><td data-sale="debt-count">' + stats.debtBooks + '</td></tr>' +
+      '<tr><td>Số sách còn nợ</td><td data-sale="debt-count">' + stats.debtBooks + ' <button type="button" class="btn" data-act="book-debt-open">show full</button></td></tr>' +
       '<tr><td>Tổng doanh số đã đóng phát trong tháng</td><td data-sale="paid-money">' + esc(L.formatVnd(stats.revenue)) + '</td></tr>' +
       '<tr><td>Doanh số sách còn nợ chưa thanh toán</td><td data-sale="debt-money">' + esc(L.formatVnd(stats.debtRevenue)) + '</td></tr>' +
       '<tr><td>Chưa phát giáo trình</td><td><span data-sale="pending-count">' + pending.length + '</span> <button type="button" class="btn" data-act="curriculum-pending">' +
@@ -5096,20 +5514,119 @@
       ? '<div class="table-wrap"><table class="book-stats-table" id="book-pending"><thead><tr><th>Học viên</th><th>Lớp</th><th>Giáo trình</th></tr></thead><tbody>' +
         (pendingRows || '<tr><td colspan="3">Không có giáo trình chưa phát.</td></tr>') + '</tbody></table></div>'
       : '';
-    return '<section class="book-stats"><h3>Doanh số bán sách chung</h3>' +
+    return '<section class="book-stats" data-access-view="curriculum.sales"><h3>Doanh số bán sách chung</h3>' +
       '<label class="field dash-month"><span>Tháng</span><input id="curriculum-month" type="month" value="' + esc(key) + '"></label>' +
-      '<p class="help">Số sách đã đóng phát và doanh số đã đóng chỉ tính sách chuyển sang Đã phát và đóng trong tháng đang xem. Sách chưa ghi ngày không cộng vào tháng đó. Số sách còn nợ và doanh số còn nợ là sách đang ở Đã phát-Chưa thanh toán, kể cả sách chưa ghi ngày. Hàng Chưa phát giáo trình đếm sách đang ở Đã đóng, chưa phát, kể cả sách chưa ghi ngày, và không lọc theo tháng. Bấm Chi tiết để xem tên học viên, lớp và loại giáo trình chưa phát. Trạng thái Đã có hiển thị đã đóng và có gạch xác nhận, không cộng vào số sách và doanh số của tháng.</p>' +
+      '<p class="help">Số sách đã đóng phát và doanh số đã đóng chỉ tính sách chuyển sang Đã phát và đóng trong tháng đang xem. Sách chưa ghi ngày không cộng vào tháng đó. Số sách còn nợ và doanh số còn nợ là sách đang ở Đã phát-Chưa thanh toán và chưa đóng bù, kể cả sách chưa ghi ngày. Note đóng bù trên dòng nợ, hoặc chữ đóng bù trong nhận xét tháng của học viên, đưa sách đó ra khỏi nợ và khỏi lệch kho. Bấm show full để mở bảng phụ ở góc phải: số thứ tự, tên, lớp đang học, giáo trình đang nợ và tổng tiền. Bấm tên lớp trong bảng đó để mở danh sách lớp trên Mục F. Hàng Chưa phát giáo trình đếm sách đang ở Đã đóng, chưa phát, kể cả sách chưa ghi ngày, và không lọc theo tháng. Bấm Chi tiết để xem tên học viên, lớp và loại giáo trình chưa phát. Trạng thái Đã có hiển thị đã đóng và có gạch xác nhận, không cộng vào số sách và doanh số của tháng.</p>' +
       '<div class="book-stats-hit" data-act="curriculum-cm" role="button" tabindex="0">' + body + '</div>' +
       '<div class="btn-row"><button type="button" class="btn' + (ui.curriculumCmOpen ? ' btn-primary' : '') + '" data-act="curriculum-cm">' +
       (ui.curriculumCmOpen ? 'Ẩn chi tiết theo CM' : 'Xem chi tiết theo CM') + '</button></div>' +
       cm + pendingTable + '</section>';
   }
 
+  function gapEditorRows() {
+    var gap = ui.bookGapDraft || L.cleanBookGap(state.settings.bookGap);
+    var rows = L.stockCatalog().map(function (book) {
+      return { name: book.name, price: book.price, qty: Math.round(Number(gap[book.name]) || 0) };
+    });
+    var known = {};
+    rows.forEach(function (row) { known[row.name] = true; });
+    Object.keys(gap).forEach(function (name) {
+      if (known[name]) return;
+      rows.push({ name: name, price: 0, qty: Math.round(Number(gap[name]) || 0) });
+    });
+    return rows;
+  }
+
+  function gapQtyFromText(raw) {
+    var text = String(raw == null ? '' : raw).trim();
+    if (!/^[+-]?\d+$/.test(text)) return null;
+    var qty = parseInt(text, 10);
+    if (qty > 999) qty = 999;
+    if (qty < -999) qty = -999;
+    return qty;
+  }
+
+  function gapQtyInput(name) {
+    var nodes = document.querySelectorAll('[data-gap-qty]');
+    for (var i = 0; i < nodes.length; i++) {
+      if (nodes[i].getAttribute('data-gap-qty') === name) return nodes[i];
+    }
+    return null;
+  }
+
+  function bookGapHtml() {
+    if (ui.modal && (ui.modal.type === 'book-debt' || ui.modal.type === 'book-gap-edit' || ui.modal.type === 'book-gap-details')) return '';
+    var table = L.bookGapTable(state.settings.bookGap);
+    var body = table.rows.map(function (row) {
+      var short = row.qty < 0 ? ' gap-short' : '';
+      return '<tr data-gap-row="' + esc(row.name) + '"><td>' + esc(row.name) + '</td><td class="gap-num' + short + '">' + row.qty + '</td><td>' + esc(L.formatVnd(row.price)) + '</td><td class="' + (row.money < 0 ? 'gap-short' : '') + '">' + esc(L.formatVnd(row.money)) + '</td></tr>';
+    }).join('');
+    return '<aside class="book-gap-dock" id="book-gap" data-access-view="curriculum.gap"><div class="dialog-head"><h3>Lệch giáo trình kho/EBM</h3></div>' +
+      '<p class="help">Bảng đếm học viên đang Đã phát-Chưa thanh toán và chưa đóng bù. Số thừa không được tính. Học viên ghi đóng bù trên note thì dòng thiếu giảm tương ứng. Chỉ hiện số thiếu. Bấm details để xem từng dòng.</p>' +
+      '<button type="button" class="btn mini-toggle" data-act="mini-toggle" data-mini="gap-summary">Mở rộng</button>' +
+      '<div class="book-dock-scroll" data-mini-panel="gap-summary" data-scroll-keep="gap-summary-scroll"><table class="book-stats-table" id="book-gap-table"><thead><tr><th>Giáo trình</th><th>Lệch</th><th>Đơn giá</th><th>Thành tiền</th></tr></thead><tbody>' +
+      (body || '<tr><td colspan="4">Không có lệch giáo trình.</td></tr>') + '</tbody></table></div>' +
+      '<p class="meta">Tổng sách thiếu: <b data-gap="missing">' + table.missing + '</b> · Tổng tiền nợ kho: <b data-gap="debt">' + esc(L.formatVnd(table.debt)) + '</b></p>' +
+      '<div class="btn-row"><button type="button" class="btn" data-act="book-gap-details">details</button></div></aside>';
+  }
+
+  function bookDebtForm() {
+    var rows = L.unpaidBookRows(state.classes);
+    var canNote = may('curriculum', 'sales');
+    var body = rows.map(function (row, index) {
+      var mark = row.settled ? ' <b>Đã đóng bù</b>' : '';
+      var noteCell = canNote
+        ? '<td><input data-pay-note="' + esc(row.id) + '" value="' + esc(row.payNote || '') + '" maxlength="160" aria-label="Note đóng bù ' + esc(row.name || '') + '"><button type="button" class="btn" data-act="pay-note-save" data-id="' + esc(row.id) + '">Ghi note</button></td>'
+        : '<td>' + esc(row.settled ? (row.payNote || 'Đã đóng bù') : (row.payNote || '')) + '</td>';
+      return '<tr><td>' + (index + 1) + '</td><td>' + esc(row.name || '—') + mark + '</td><td><button type="button" class="btn book-debt-class" data-act="book-debt-class" data-id="' + esc(row.classId) + '">' + esc(row.className || '—') + '</button></td><td>' + esc(row.books.join(' · ')) + '</td><td>' + esc(L.formatVnd(row.money)) + '</td>' + noteCell + '</tr>';
+    }).join('');
+    return '<aside class="book-debt-dock" id="book-debt-dock"><div class="dialog-head"><h2>Sách chưa thanh toán</h2>' +
+      '<button type="button" class="icon-x" data-act="close-modal" aria-label="Đóng">X</button></div>' +
+      '<p class="help">Mỗi dòng là một học viên đang có giáo trình Đã phát-Chưa thanh toán. Tổng tiền là phần chưa đóng bù. Ghi note đóng bù rồi bấm Ghi note để đưa các sách đó ra khỏi lệch kho. Xóa note và ghi lại thì học viên tính nợ trở lại. Chữ đóng bù trong nhận xét tháng cũng đưa học viên ra khỏi danh sách này.</p>' +
+      '<button type="button" class="btn mini-toggle" data-act="mini-toggle" data-mini="book-debt">Mở rộng</button>' +
+      '<div class="book-dock-scroll" data-mini-panel="book-debt" data-scroll-keep="book-debt-scroll"><table class="book-stats-table" id="book-debt"><thead><tr><th>STT</th><th>Tên</th><th>Lớp đang học</th><th>Giáo trình đang nợ</th><th>Tổng tiền nợ</th><th>Note đóng bù</th></tr></thead><tbody>' +
+      (body || '<tr><td colspan="6">Không có học viên nợ sách chưa thanh toán.</td></tr>') + '</tbody></table></div>' +
+      '<div class="btn-row"><button type="button" class="btn" data-act="close-modal">Đóng</button></div></aside>';
+  }
+
+  function bookGapEditForm() {
+    var rows = gapEditorRows().map(function (row) {
+      var short = row.qty < 0 ? ' gap-short' : '';
+      return '<tr><td>' + esc(row.name) + '</td><td>' + esc(L.formatVnd(row.price)) + '</td><td><input class="gap-qty' + short + '" data-gap-qty="' + esc(row.name) + '" inputmode="numeric" aria-label="Số lệch ' + esc(row.name) + '" value="' + row.qty + '"></td><td><span class="gap-tools">' +
+        '<button type="button" class="btn" data-act="book-gap-step" data-dir="-1" data-name="' + esc(row.name) + '">-</button>' +
+        '<button type="button" class="btn" data-act="book-gap-step" data-dir="1" data-name="' + esc(row.name) + '">+</button>' +
+        '</span></td></tr>';
+    }).join('');
+    return '<aside class="book-gap-dock is-edit" id="book-gap"><div class="dialog-head"><h3>Sửa lệch giáo trình</h3></div>' +
+      '<p class="help">Gõ số thừa hoặc thiếu theo từng giáo trình, hoặc bấm - và +. Số âm là sách thiếu. Save ghi vào sổ. Dòng về 0 sẽ không hiện trên bảng.</p>' +
+      '<button type="button" class="btn mini-toggle" data-act="mini-toggle" data-mini="gap-edit">Mở rộng</button>' +
+      '<div class="book-dock-scroll" data-mini-panel="gap-edit" data-scroll-keep="gap-edit-scroll"><table class="book-stats-table" id="book-gap-edit"><thead><tr><th>Giáo trình</th><th>Đơn giá</th><th>Lệch</th><th></th></tr></thead><tbody>' +
+      rows + '</tbody></table></div>' +
+      '<div class="btn-row"><button type="button" class="btn btn-primary" data-act="book-gap-save">Save</button>' +
+      '<button type="button" class="btn" data-act="close-modal">Hủy</button></div></aside>';
+  }
+
+  function bookGapDetailsForm() {
+    var table = L.bookGapTable(state.settings.bookGap);
+    var shorts = table.rows.filter(function (row) { return row.qty < 0; });
+    var body = shorts.map(function (row) {
+      return '<tr><td>' + esc(row.name) + '</td><td class="gap-short">' + row.qty + '</td><td>' + esc(L.formatVnd(row.price)) + '</td><td>' + esc(L.formatVnd(-row.money)) + '</td></tr>';
+    }).join('');
+    return '<aside class="book-gap-dock" id="book-gap"><div class="dialog-head"><h3>Chi tiết nợ kho</h3>' +
+      '<button type="button" class="icon-x" data-act="close-modal" aria-label="Đóng">X</button></div>' +
+      '<p class="help">Chỉ các giáo trình đang thiếu theo học viên chưa đóng. Số thừa không hiện. Thành tiền bằng số sách thiếu nhân đơn giá.</p>' +
+      '<button type="button" class="btn mini-toggle" data-act="mini-toggle" data-mini="gap-details">Mở rộng</button>' +
+      '<div class="book-dock-scroll" data-mini-panel="gap-details" data-scroll-keep="gap-details-scroll"><table class="book-stats-table" id="book-gap-details"><thead><tr><th>Giáo trình</th><th>Số thiếu</th><th>Đơn giá</th><th>Thành tiền</th></tr></thead><tbody>' +
+      (body || '<tr><td colspan="4">Không có sách thiếu.</td></tr>') + '</tbody></table></div>' +
+      '<p class="meta">Tổng sách thiếu: <b>' + table.missing + '</b> · Tổng tiền nợ kho: <b>' + esc(L.formatVnd(table.debt)) + '</b></p>' +
+      '<div class="btn-row"><button type="button" class="btn" data-act="close-modal">Đóng</button></div></aside>';
+  }
+
   function viewCurriculumList() {
     return shell('<div class="section-head"><div><span class="nav-pair"><button type="button" class="btn" data-act="nav" data-screen="menu">← Menu</button>' + homeButton() + '</span>' +
       '<h2>Xác nhận giáo trình</h2><p class="meta">Mục F</p></div></div>' +
-      '<p class="help">Danh sách lớp giống Mục A: dạng thẻ theo nhóm KINDY, KIDS, TEENS, IELTS và custom, hoặc dạng list theo trình độ hay số lớp. Khung giữ màu của từng loại lớp. Bấm thư mục để mở giáo trình của lớp.</p>' +
-      priceBoardHtml() + curriculumStatsHtml() + classBrowser('curriculum') + modalHtml());
+      '<div class="curriculum-main"><p class="help">Danh sách lớp giống Mục A: dạng thẻ theo nhóm KINDY, KIDS, TEENS, IELTS và custom, hoặc dạng list theo trình độ hay số lớp. Khung giữ màu của từng loại lớp. Bấm thư mục để mở giáo trình của lớp.</p>' +
+      priceBoardHtml() + curriculumStatsHtml() + '<div data-access-view="curriculum.classbook">' + classBrowser('curriculum') + '</div></div>' + bookGapHtml() + modalHtml());
   }
 
   function curriculumPecCells(stu, rec, edit) {
@@ -5167,7 +5684,7 @@
   }
 
   function savePastBooks() {
-    if (!canEdit()) return;
+    if (!may('curriculum', 'classbook')) return;
     var cls = findClass(ui.curriculumId);
     var level = cls ? curriculumLevelOf(cls) : null;
     if (!cls || !level || !level.to) return;
@@ -5184,7 +5701,7 @@
   }
 
   function resetPastBooks() {
-    if (!canEdit()) return;
+    if (!may('curriculum', 'classbook')) return;
     var cls = findClass(ui.curriculumId);
     var level = cls ? curriculumLevelOf(cls) : null;
     if (!cls || !level || !level.to || !cls.levelBooks) { closePastBooks(); render(); return; }
@@ -5196,6 +5713,165 @@
     render();
   }
 
+  function curriculumRoster(cls) {
+    var active = [];
+    var paused = [];
+    (cls && cls.students || []).forEach(function (stu) {
+      if (!stu) return;
+      if (isPausedStudent(stu)) paused.push(stu);
+      else active.push(stu);
+    });
+    return L.sortStudents(active, 'name').concat(L.sortStudents(paused, 'name'));
+  }
+
+  function orderReasonLabel(id) {
+    var list = L.ORDER_REASONS || [];
+    for (var i = 0; i < list.length; i++) if (list[i].id === id) return list[i].label;
+    return '';
+  }
+
+  function orderTargetName(cls, hold) {
+    if (!hold || (hold.mode !== 'temp' && hold.mode !== 'plus')) return '';
+    var name = '';
+    if (cls && hold.targetId) {
+      (cls.students || []).forEach(function (stu) {
+        if (stu && stu.id === hold.targetId) name = String(stu.name || '').trim();
+      });
+    }
+    if (!name) name = String(hold.targetName || '').trim();
+    return name;
+  }
+
+  function orderNoteText(cls, hold) {
+    if (!hold) return '';
+    if (hold.mode === 'skip') return 'Học viên không tham gia mua sách';
+    var name = orderTargetName(cls, hold);
+    if (hold.mode === 'plus') return name ? '+ 1 từ ' + name : '';
+    if (hold.mode !== 'temp') return '';
+    if (!name) return '';
+    var reason = orderReasonLabel(hold.reason);
+    if (!reason) return 'Lên tạm đơn sang HV ' + name;
+    return 'Lên tạm đơn sang HV ' + name + ' do ' + reason;
+  }
+
+  function orderMenuCell(stu, hold) {
+    var open = ui.bookMenu === stu.id;
+    var mode = hold && (hold.mode === 'temp' || hold.mode === 'plus' || hold.mode === 'skip') ? hold.mode : '';
+    var holdOn = mode === 'temp' || mode === 'plus';
+    var menu = open
+      ? '<div class="order-menu" data-stop><button type="button" class="icon-x" data-act="order-menu-close" aria-label="Đóng">X</button>' +
+        '<button type="button" class="btn' + (holdOn ? ' is-on' : '') + (mode === 'plus' ? ' is-plus' : '') + '" data-act="order-hold-open" data-id="' + esc(stu.id) + '">Lên tạm đơn</button>' +
+        '<button type="button" class="btn' + (mode === 'skip' ? ' is-on' : '') + '" data-act="order-skip" data-id="' + esc(stu.id) + '">Không mua</button>' +
+        '<button type="button" class="btn" data-act="order-none" data-id="' + esc(stu.id) + '">None</button></div>'
+      : '';
+    return '<td class="order-menu-cell"><button type="button" class="order-dots" data-act="order-menu" data-id="' + esc(stu.id) + '" aria-expanded="' + (open ? 'true' : 'false') + '" aria-label="Lựa chọn đơn sách">⋯</button>' + menu + '</td>';
+  }
+
+  function orderHoldForm() {
+    var modal = ui.modal || {};
+    var cls = findClass(ui.curriculumId);
+    var sourceId = modal.studentId || '';
+    var found = findStudent(sourceId);
+    var kind = modal.kind === 'plus' ? 'plus' : 'temp';
+    var students = curriculumRoster(cls).filter(function (stu) { return stu.id !== sourceId; });
+    var picks = students.map(function (stu) {
+      var on = modal.targetId === stu.id ? ' checked' : '';
+      return '<label class="order-choice"><input type="radio" name="order-target" value="' + esc(stu.id) + '"' + on + '><span class="order-pick-name">' + esc(showText(stu.name)) + '</span></label>';
+    }).join('');
+    if (!picks) picks = '<p class="help">Lớp không còn học viên khác.</p>';
+    var kinds = '<div class="order-kind-menu" role="radiogroup" aria-label="Loại đơn">' +
+      '<label class="order-kind"><input type="radio" name="order-kind" value="temp"' + (kind === 'temp' ? ' checked' : '') + '><span>Lên tạm</span></label>' +
+      '<label class="order-kind"><input type="radio" name="order-kind" value="plus"' + (kind === 'plus' ? ' checked' : '') + '><span>+ 1 từ</span></label>' +
+      '</div>';
+    var reasons = '';
+    if (kind === 'temp') {
+      var reasonHtml = (L.ORDER_REASONS || []).map(function (item) {
+        var on = modal.reason === item.id ? ' checked' : '';
+        return '<label class="order-choice"><input type="radio" name="order-reason" value="' + esc(item.id) + '"' + on + '><span class="order-reason-name">' + esc(item.label) + '</span></label>';
+      }).join('');
+      reasons = '<p class="order-menu-label">Lý do</p><div class="order-pick-list" data-order-reasons>' + reasonHtml + '</div>';
+    }
+    return modalShell('Lên tạm đơn',
+      '<p>Chọn Lên tạm hoặc + 1 từ cho <b>' + esc(showText(found ? found.stu.name : '')) + '</b>.</p>' +
+      kinds +
+      '<p class="order-menu-label">Học viên</p>' +
+      '<div class="order-pick-list" data-order-targets>' + picks + '</div>' +
+      reasons,
+      '<button type="button" class="btn btn-primary" data-act="order-hold-confirm">Confirm</button>' +
+      '<button type="button" class="btn" data-act="close-modal">Hủy</button>',
+      'order-modal');
+  }
+
+  function bookColOn(key) {
+    return !(ui.bookCols && ui.bookCols[key] === false);
+  }
+
+  function curriculumColumns(catalog, showSlots) {
+    var cols = [
+      { key: 'pec', label: 'Đã vào nhóm PEC của trình độ' },
+      { key: 'stt', label: 'STT' },
+      { key: 'name', label: 'Học viên' },
+      { key: 'english', label: 'Tên tiếng Anh' },
+      { key: 'code', label: 'Mã học viên' }
+    ];
+    for (var slot = 0; slot < showSlots; slot++) {
+      var book = catalog[slot] || null;
+      cols.push({
+        key: 'book-' + slot,
+        label: 'Giáo trình',
+        fileLabel: book && book.name ? 'Giáo trình · ' + book.name : 'Giáo trình',
+        book: book
+      });
+    }
+    cols.push({ key: 'price', label: 'Giá' });
+    cols.push({ key: 'pec-user', label: 'Tài khoản PEC' });
+    cols.push({ key: 'pec-pass', label: 'Mật khẩu PEC' });
+    return cols;
+  }
+
+  function bookColHead(col) {
+    if (!canExportScreen('curriculum')) return '<th>' + esc(col.label) + '</th>';
+    var on = bookColOn(col.key) ? ' checked' : '';
+    var aria = col.fileLabel || col.label;
+    return '<th><label class="col-tick"><input type="checkbox" data-book-col="' + esc(col.key) + '"' + on + ' aria-label="Đưa cột ' + esc(aria) + ' vào file"> ' + esc(col.label) + '</label></th>';
+  }
+
+  function curriculumCell(col, stu, rec, index, cls, catalog) {
+    var hold = rec && rec.orderHold;
+    if (col.key === 'pec') return rec && rec.pecOn ? 'on PEC' : '';
+    if (col.key === 'stt') return String(index + 1);
+    if (col.key === 'name') {
+      var note = orderNoteText(cls, hold);
+      var name = showText(stu.name);
+      return note ? name + '\n' + note : name;
+    }
+    if (col.key === 'english') return showText(stu.englishName);
+    if (col.key === 'code') return showText(stu.code);
+    if (col.key === 'price') {
+      if (!catalog.length) return '—';
+      return catalog.map(function (book, slot) {
+        var item = rec.books && rec.books[slot] ? rec.books[slot] : { status: 'not-bought' };
+        return L.formatVnd(book.price);
+      }).join('\n');
+    }
+    if (col.key === 'pec-user') return rec.pecMode === 'self' ? 'Hv tự tạo' : showText(rec.pecUser);
+    if (col.key === 'pec-pass') return rec.pecMode === 'self' ? 'Thông tin không rõ' : showText(rec.pecPass);
+    if (col.book) {
+      var slotNo = Number(String(col.key).slice(5));
+      var booked = rec.books && rec.books[slotNo] ? rec.books[slotNo] : { status: 'not-bought' };
+      return col.book.name + '\n' + bookStatusLabel(booked.status);
+    }
+    return '';
+  }
+
+  function pecOnCell(stu, rec, edit) {
+    var mark = rec && rec.pecOn ? '<span class="pec-on">on PEC</span>' : '';
+    var box = edit
+      ? '<input type="checkbox" data-pec-on data-id="' + esc(stu.id) + '"' + (rec && rec.pecOn ? ' checked' : '') + ' aria-label="Đã vào nhóm PEC của trình độ">'
+      : '';
+    return '<td class="pec-on-cell"><span class="pec-on-stack">' + mark + box + '</span></td>';
+  }
+
   function viewCurriculumClass() {
     var cls = findClass(ui.curriculumId);
     if (!cls) { ui.curriculumId = null; ui.curriculumLevel = ''; return viewCurriculumList(); }
@@ -5203,35 +5879,49 @@
     var level = curriculumLevelOf(cls);
     ui.curriculumLevel = L.levelKey(level);
     var grade = L.gradeById(level && (level.gradeId || cls.gradeId));
-    var edit = canEdit();
+    var edit = may('curriculum', 'classbook');
     var options = levels.map(function (item) {
       var key = L.levelKey(item);
       return '<option value="' + esc(key) + '"' + (key === ui.curriculumLevel ? ' selected' : '') + '>' + esc(levelOptionLabel(item, cls)) + '</option>';
     }).join('');
-    var active = [];
-    var paused = [];
-    (cls.students || []).forEach(function (stu) {
-      if (isPausedStudent(stu)) paused.push(stu);
-      else active.push(stu);
-    });
-    var ordered = L.sortStudents(active, 'name').concat(L.sortStudents(paused, 'name'));
+    var ordered = curriculumRoster(cls);
     var catalog = L.classLevelBooks(cls, level);
     var showSlots = catalog.length > 2 ? Math.min(catalog.length, 6) : 2;
-    var bookHeads = '';
-    for (var slot = 0; slot < showSlots; slot++) bookHeads += '<th>Giáo trình</th>';
-    var cols = (edit ? 1 : 0) + 7 + showSlots;
+    var dataCols = curriculumColumns(catalog, showSlots);
+    var heads = [bookColHead(dataCols[0])];
+    if (edit) heads.push('<th></th>');
+    for (var colIndex = 1; colIndex < dataCols.length; colIndex++) heads.push(bookColHead(dataCols[colIndex]));
+    if (edit) heads.push('<th></th>');
+    var cols = 8 + showSlots + (edit ? 2 : 0);
+    var ends = {};
+    ordered.forEach(function (stu) {
+      var hold = L.bookOf(stu, level).orderHold;
+      if (hold && (hold.mode === 'temp' || hold.mode === 'plus') && hold.targetId && hold.targetId !== stu.id) ends[hold.targetId] = true;
+    });
     var rows = ordered.map(function (stu, index) {
       var rec = L.bookOf(stu, level);
+      var hold = rec.orderHold || null;
       var tick = edit
         ? '<td><input type="checkbox" data-book-pick="' + esc(stu.id) + '"' + (ui.bookPick[stu.id] ? ' checked' : '') + ' aria-label="Chọn ' + esc(stu.name || '') + '"></td>'
         : '';
       var slots = '';
       for (var s = 0; s < showSlots; s++) slots += bookSlotCell(stu, catalog[s] || null, s, rec, edit);
-      return '<tr' + (isPausedStudent(stu) ? ' class="row-gray"' : '') + '>' + tick +
-        '<td>' + (index + 1) + '</td><td>' + esc(showText(stu.name)) + '</td><td>' + esc(showText(stu.englishName)) + '</td><td>' + esc(showText(stu.code)) + '</td>' +
+      var rowCls = [];
+      if (isPausedStudent(stu)) rowCls.push('row-gray');
+      if (hold && hold.mode === 'temp') rowCls.push('order-source');
+      if (hold && hold.mode === 'plus') rowCls.push('order-plus');
+      if (ends[stu.id]) rowCls.push('order-end');
+      var rowAttr = ' data-order-row="' + esc(stu.id) + '"';
+      if (hold && (hold.mode === 'temp' || hold.mode === 'plus') && hold.targetId) rowAttr += ' data-order-target="' + esc(hold.targetId) + '"';
+      var nameCls = hold && hold.mode === 'skip' ? ' class="order-skip"' : '';
+      var note = orderNoteText(cls, hold);
+      var noteHtml = note ? '<p class="order-note">' + esc(note) + '</p>' : '';
+      return '<tr' + (rowCls.length ? ' class="' + rowCls.join(' ') + '"' : '') + rowAttr + '>' + pecOnCell(stu, rec, edit) + tick +
+        '<td>' + (index + 1) + '</td><td class="order-name"><span' + nameCls + '>' + esc(showText(stu.name)) + '</span>' + noteHtml + '</td><td>' + esc(showText(stu.englishName)) + '</td><td>' + esc(showText(stu.code)) + '</td>' +
         slots +
         '<td class="book-prices">' + bookPriceHtml(catalog, rec) + '</td>' +
-        curriculumPecCells(stu, rec, edit) + '</tr>';
+        curriculumPecCells(stu, rec, edit) +
+        (edit ? orderMenuCell(stu, hold) : '') + '</tr>';
     }).join('');
     var priceLine = catalog.length
       ? catalog.map(function (book) { return book.name + ' ' + L.formatVnd(book.price); }).join(' · ')
@@ -5239,19 +5929,21 @@
     var pastNote = level && level.to
       ? '<p class="help">Đang xem cấp độ cũ. Giáo trình của cấp này là ' + esc(levelBookNames(cls, level)) + '. Giá: ' + esc(priceLine) + '. Admin bổ sung hoặc sửa giáo trình của giai đoạn này, và vẫn sửa dữ liệu sách, PEC mà không đổi cấp đang học.</p>'
       : '<p class="help">Giáo trình hiện tại là ' + esc(levelBookNames(cls, level)) + '. Giá: ' + esc(priceLine) + '. Chọn cấp độ cũ trong danh sách để xem lại giáo trình và dữ liệu sách, PEC của giai đoạn đó.</p>';
+    var colHelp = canExportScreen('curriculum') ? ' Tick ở đầu mỗi cột để chọn cột đưa vào file xuất và bản in.' : '';
     var send = edit
       ? '<div class="btn-row"><button type="button" class="btn btn-primary" data-act="book-message">Gửi tin nhắn</button></div>' +
-        '<p class="help">Tick một hoặc nhiều học viên, rồi bấm Gửi tin nhắn để lấy nội dung đăng ký sách. Bút copy giữ xuống dòng khi dán.</p>'
-      : '<p class="help">Tài khoản này chỉ xem. Admin mới sửa trạng thái mua sách và PEC.</p>';
+        fileExportButtons('export-curriculum') +
+        '<p class="help">Tick một hoặc nhiều học viên, rồi bấm Gửi tin nhắn để lấy nội dung đăng ký sách. Bút copy giữ xuống dòng khi dán. Dấu ba chấm cuối mỗi dòng chọn Lên tạm đơn, Không mua hoặc None. Lên tạm đơn gồm Lên tạm và + 1 từ. Cột đầu ghi học viên đã vào nhóm PEC của trình độ đang xem. Lên trình độ mới thì cột đó bắt đầu trống. Xem lại trình độ cũ vẫn hiện học viên đã tick, với tag on PEC ở đầu dòng.' + colHelp + '</p>'
+      : fileExportButtons('export-curriculum') +
+        '<p class="help">Tài khoản này chỉ xem. Admin mới sửa trạng thái mua sách và PEC. Ghi chú lên đơn tạm, + 1 từ và học viên không mua hiện dưới tên. Học viên đã vào nhóm PEC của trình độ đang xem có tag on PEC ở đầu dòng.' + colHelp + '</p>';
     return shell('<div class="section-head"><div><span class="nav-pair"><button type="button" class="btn" data-act="curriculum-back">← Danh sách giáo trình</button>' + homeButton() + '</span>' +
       '<h2>' + esc(L.currentName(cls)) + '</h2><p class="meta">' + esc(gradeText(grade, cls)) + ' · ' + esc(levelBookNames(cls, level)) + '</p>' +
       '<p class="meta" id="curriculum-ratio">' + esc(ratioText(curriculumRatio(cls, level))) + '</p></div></div>' +
       '<label class="field filter-field"><span>Cấp độ và giáo trình</span><select id="curriculum-level">' + options + '</select></label>' +
       pastNote + pastBookEditor(cls, level, edit) + send +
-      '<div class="table-wrap"><table class="curriculum-table"><thead><tr>' +
-      (edit ? '<th></th>' : '') +
-      '<th>STT</th><th>Học viên</th><th>Tên tiếng Anh</th><th>Mã học viên</th>' + bookHeads + '<th>Giá</th><th>Tài khoản PEC</th><th>Mật khẩu PEC</th></tr></thead><tbody>' +
-      (rows || '<tr><td colspan="' + cols + '">Lớp chưa có học viên.</td></tr>') + '</tbody></table></div>' + modalHtml());
+      '<div class="table-wrap" data-scroll-keep="curriculum-table" data-access-view="curriculum.classbook"><div class="order-board"><table class="curriculum-table"><thead><tr>' +
+      heads.join('') + '</tr></thead><tbody>' +
+      (rows || '<tr><td colspan="' + cols + '">Lớp chưa có học viên.</td></tr>') + '</tbody></table><svg class="order-ropes" aria-hidden="true"></svg></div></div>' + modalHtml());
   }
 
   function bookSlotCell(stu, book, slot, rec, edit) {
@@ -5519,7 +6211,7 @@
       '<span class="meter" aria-hidden="true"><span style="width:' + pct + '%"></span></span></button>';
     if (mode === 'homework') return button;
     var side = (mode === 'curriculum' || mode === 'care' || mode === 'remarks' || isBsa() || locked) ? '' : '<button type="button" class="btn folder-hw" data-act="open-homework" data-id="' + esc(cls.id) + '">Xem chuyên cần</button>';
-    var pick = (!mode && ui.classMulti && canEdit())
+    var pick = (!mode && ui.classMulti && may('classes', 'roster'))
       ? '<label class="class-pick"><input type="checkbox" data-class-pick="' + esc(cls.id) + '"' + (ui.classPick[cls.id] ? ' checked' : '') + '> Chọn</label>'
       : '';
     return '<div class="folder-item" data-name="' + esc(String(name).toLowerCase()) + '">' + pick + button + side + '</div>';
@@ -5533,7 +6225,7 @@
     var act = mode === 'curriculum' ? 'open-curriculum' : (mode === 'care' ? 'open-care' : (mode === 'remarks' ? 'open-remarks' : 'open-class'));
     var lockedLine = !!cls.codeHold;
     var side = (mode === 'curriculum' || mode === 'care' || mode === 'remarks' || isBsa() || lockedLine) ? '' : '<button type="button" class="btn" data-act="open-homework" data-id="' + esc(cls.id) + '">Xem chuyên cần</button>';
-    var pick = (!mode && ui.classMulti && canEdit())
+    var pick = (!mode && ui.classMulti && may('classes', 'roster'))
       ? '<label class="class-pick"><input type="checkbox" data-class-pick="' + esc(cls.id) + '"' + (ui.classPick[cls.id] ? ' checked' : '') + '> Chọn</label>'
       : '';
     return '<div class="class-line group-' + esc(String(group || '').toLowerCase()) + '" data-name="' + esc(name.toLowerCase()) + '">' +
@@ -5623,13 +6315,13 @@
         '<button type="button" class="btn" data-act="export-classes" data-kind="img">Ảnh</button>' +
         '<button type="button" class="btn" data-act="export-classes" data-kind="jpg">JPG</button>' +
         '<button type="button" class="btn" data-act="export-classes" data-kind="print">Print (in)</button>' : '') +
-      (canEdit() ? '<button type="button" class="btn' + (ui.classMulti ? ' btn-primary' : '') + '" data-act="class-multi">Chọn nhiều</button>' +
+      (may('classes', 'roster') ? '<button type="button" class="btn' + (ui.classMulti ? ' btn-primary' : '') + '" data-act="class-multi">Chọn nhiều</button>' +
         '<button type="button" class="btn btn-primary" data-act="open-add-class">+ Thêm lớp</button>' : '') +
       '</div></div>' +
       summaryHtml(currentWeekStats(null)) +
       '<p class="help">Thư mục viền vàng là KINDY, viền xanh là KIDS, viền đỏ là TEENS, viền xanh lá là IELTS, viền tím là lớp custom. Dạng thẻ là mặc định. Dạng list xếp theo trình độ hoặc số lớp và giữ màu khung theo loại lớp. Mọi lớp trong file đều hiện ở đây. Lớp không thuộc năm nhóm trên nằm ở cuối. Lớp custom không lên trình độ. Lớp TEENS hết TEENS 2B lên thang IELTS: tên trình độ vẫn là TEENS, cấp độ theo IELTS, số lớp giữ nguyên, thư mục nằm ở nhóm IELTS. Thẻ có dấu ! là lớp quá tải, sĩ số trên 17. Sĩ số có số thứ tự tối đa 20. Nhãn (Updated) ở góc thẻ là lớp vừa có cập nhật, tự mất sau 2 ngày. Bấm vào thư mục để mở lớp. Nút Xem chuyên cần mở bảng chuyên cần của lớp. Print (in) mở hộp thoại in của máy và in bảng danh sách lớp đang xem. Chọn nhiều rồi tích các lớp để đổi chung FET, CM hoặc PTL. Ô để trống giữ nguyên giá trị đang có trên từng lớp. Lớp vừa lên trình độ bị khóa thư mục cho đến khi cập nhật mã lớp mới.</p>' +
       classBulkBar() +
-      classBrowser('classes') + modalHtml());
+      '<div data-access-view="classes.roster">' + classBrowser('classes') + '</div>' + modalHtml());
   }
 
   function studentRows(rows, now, openId) {
@@ -5656,7 +6348,7 @@
         '<td>' + esc(showDob(stu.dob)) + '</td>' +
         '<td data-age-for="' + esc(stu.dob || '') + '">—</td>' +
         '<td>' + esc(showText(stu.ec)) + '</td>' +
-        (canEdit() ? '<td><button type="button" class="pencil" data-act="edit-student" data-id="' + esc(stu.id) + '" aria-label="Sửa ' + esc(stu.name) + '">✎</button></td>' : '') + '</tr>';
+        (may('classes', 'students') ? '<td><button type="button" class="pencil" data-act="edit-student" data-id="' + esc(stu.id) + '" aria-label="Sửa ' + esc(stu.name) + '">✎</button></td>' : '') + '</tr>';
     }).join('');
   }
 
@@ -5673,11 +6365,11 @@
     var slots = (cls.schedule || []).slice().sort(function (a, b) { return L.DAYS.findIndex(function (d) { return d.dow === a.dow; }) - L.DAYS.findIndex(function (d) { return d.dow === b.dow; }); });
     var slotHtml = slots.map(function (slot) {
       var day = L.DAYS.filter(function (d) { return d.dow === slot.dow; })[0];
-      return '<span class="slot-pill">' + esc(day.short) + ' ' + esc(L.formatTimeValue(slot.start)) + ' – ' + esc(L.formatTimeValue(slot.end)) + '</span>';
+      return '<span class="slot-pill">' + esc(day.short) + ' ' + esc(L.formatTimeValue(slot.start)) + ' – ' + esc(L.formatTimeValue(slot.end)) + (slot.fet ? ' · ' + esc(slot.fet) : '') + '</span>';
     }).join('');
-    var edit = canEdit();
+    var edit = may('classes', 'students');
     var studentOps = canEdit();
-    var table = '<div class="table-wrap" id="roster-table"><table><thead><tr>' +
+    var table = '<div class="table-wrap" id="roster-table" data-access-view="classes.students"><table><thead><tr>' +
       (studentOps ? '<th><input type="checkbox" data-pick-all ' + (allOn ? 'checked' : '') + ' aria-label="Chọn tất cả"></th>' : '') +
       '<th>STT</th><th>Mã học viên</th><th>Học viên</th><th>English name</th><th>SĐT</th><th>Giới tính</th><th>Ngày sinh</th><th>Tuổi</th><th>First EC</th>' +
       (edit ? '<th>Sửa</th>' : '') +
@@ -5685,19 +6377,19 @@
     var pausedShown = ui.pausedMore ? paused : paused.slice(0, 8);
     var stoppedHtml = paused.length ? '<div id="paused-list"><h3>Đã dừng học</h3>' +
       '<p class="help">Bảng riêng, ngoài danh sách chính, không có số thứ tự. Mỗi em hiện tối đa 7 ngày kể từ lúc dừng, rồi chuyển vào Học viên cũ/kết thúc. Bảng này hiện 8 dòng, bấm Xem thêm nếu còn.</p>' +
-      '<div class="table-wrap"><table><thead><tr><th>Mã</th><th>Học viên</th><th>Giải trình</th><th>Đếm ngược</th>' + (edit ? '<th></th>' : '') + '</tr></thead><tbody>' +
+      '<div class="table-wrap"><table><thead><tr><th>Mã</th><th>Học viên</th><th>Giải trình</th><th>Đếm ngược</th>' + (canEdit() ? '<th></th>' : '') + '</tr></thead><tbody>' +
       pausedShown.map(function (row) {
         var stu = row.stu;
         var phase = row.phase || {};
         return '<tr class="row-gray"><td>' + esc(showText(stu.code)) + '</td><td>' + esc(showText(stu.name)) + '</td><td>' + esc(phase.reason || '—') + '</td><td>' + esc(countdownText(phase, now)) + '</td>' +
-          (edit ? '<td><button type="button" class="btn" data-act="resume-student" data-id="' + esc(stu.id) + '">Học lại</button></td>' : '') + '</tr>';
+          (canEdit() ? '<td><button type="button" class="btn" data-act="resume-student" data-id="' + esc(stu.id) + '">Học lại</button></td>' : '') + '</tr>';
       }).join('') + '</tbody></table></div>' +
       (paused.length > 8 && !ui.pausedMore ? '<button type="button" class="btn" data-act="paused-more">Xem thêm ' + (paused.length - 8) + ' học viên dừng</button>' : '') +
       '</div>' : '';
     var n = selectedIds().length;
     var printBtn = canExportClasses() ? '<button type="button" class="btn" data-act="print-students">Print (in)</button>' : '';
-    var tools = (edit || canEdit() || printBtn) ? '<div class="btn-row">' +
-      (canEdit() ? '<button type="button" class="btn" data-act="edit-class">Sửa lớp</button>' : '') +
+    var tools = (edit || may('classes', 'roster') || printBtn) ? '<div class="btn-row">' +
+      (may('classes', 'roster') ? '<button type="button" class="btn" data-act="edit-class">Sửa lớp</button>' : '') +
       (edit ? '<button type="button" class="btn" data-act="open-import">Cập nhật Excel</button>' +
       '<button type="button" class="btn btn-primary" data-act="open-add-student">+ Thêm học viên</button>' : '') +
       printBtn + '</div>' : '';
@@ -5741,7 +6433,7 @@
   }
 
   function openRemarkEditor(classId, stuId, sessionKey, label) {
-    if (deny(canEdit())) return;
+    if (deny(may('remarks', 'slips'))) return;
     var cls = findClass(classId);
     var stu = null;
     if (cls) (cls.students || []).forEach(function (item) { if (item && item.id === stuId) stu = item; });
@@ -5832,7 +6524,7 @@
         '<div class="modal-foot">' +
         (canEdit() && studentInputOpen(found.cls, stu) ? '<button type="button" class="btn" data-act="detail-care" data-id="' + esc(stu.id) + '">Tương tác</button><button type="button" class="btn" data-act="detail-remark" data-id="' + esc(stu.id) + '">Nhận xét</button>' : '') +
         '<button type="button" class="btn" data-act="open-profile" data-id="' + esc(stu.id) + '">Hồ sơ học viên</button>' +
-        (canEdit() ? '<button type="button" class="btn btn-primary" data-act="edit-detail">Sửa</button>' : '') + '</div>';
+        (may('classes', 'students') ? '<button type="button" class="btn btn-primary" data-act="edit-detail">Sửa</button>' : '') + '</div>';
     }
     return '<div class="scrim"><div class="detail-card" data-stop role="dialog" aria-label="Thông tin học viên">' +
       '<div class="dialog-head"><h2>' + esc(stu.name) + '</h2>' +
@@ -5910,13 +6602,13 @@
             var today = ui.weekOffset === 0 && day.dow === todayDow ? ' today' : '';
             var cards = (row.cells[day.dow] || []).map(function (chip) {
               if (chip.soa) {
-                var drop = canEdit()
+                var drop = may('schedule', 'soa')
                   ? '<button type="button" class="soa-drop" data-act="soa-drop" data-id="' + esc(chip.id) + '">Gỡ</button>'
                   : '';
-                return '<div class="tt-card tt-soa"><strong>' + esc(chip.name) + '</strong><small>SOA · Office</small><small>FET: ' +
+                return '<div class="tt-card tt-soa" data-access-view="schedule.soa"><strong>' + esc(chip.name) + '</strong><small>SOA · Office</small><small>FET: ' +
                   esc(L.staffText(chip.fet)) + '</small>' + drop + '</div>';
               }
-              var act = (canEdit()) ? 'schedule-pick' : 'open-class';
+              var act = may('schedule', 'week') ? 'schedule-pick' : 'open-class';
               var tag = chip.tag ? '<small class="tt-tag">' + esc(chip.tag) + '</small>' : '';
               var heldChip = classIsHeld(findClass(chip.id));
               return '<button type="button" class="tt-card group-' + esc(String(chip.group).toLowerCase()) + (heldChip ? ' is-locked' : '') + '" data-act="' + act + '" data-id="' + esc(chip.id) + '" data-key="' + esc(chip.sessionKey || '') + '" data-iso="' + esc(chip.iso || '') + '" data-start="' + esc(chip.start || '') + '" data-end="' + esc(chip.end || '') + '">' +
@@ -5928,19 +6620,19 @@
           }).join('') + '</tr>';
       }).join('');
     }).join('');
-    return '<div class="grid-scroll"><table class="timetable"><thead>' + head + '</thead><tbody>' + body + '</tbody></table></div>';
+    return '<div class="grid-scroll" data-access-view="schedule.week"><table class="timetable"><thead>' + head + '</thead><tbody>' + body + '</tbody></table></div>';
   }
 
   function viewSchedule() {
     var model = scheduleModel();
-    var exportBtns = canExportClasses()
+    var exportBtns = canExportScreen('schedule')
       ? '<div class="btn-row"><button type="button" class="btn" data-act="export-schedule" data-kind="xlsx">Excel</button>' +
         '<button type="button" class="btn" data-act="export-schedule" data-kind="pdf">PDF</button>' +
         '<button type="button" class="btn" data-act="export-schedule" data-kind="img">Ảnh</button>' +
         '<button type="button" class="btn" data-act="export-schedule" data-kind="jpg">JPG</button>' +
         '<button type="button" class="btn" data-act="export-schedule" data-kind="print">Print (in)</button></div>'
       : '';
-    var soaBtn = canEdit() ? '<button type="button" class="btn" data-act="open-soa">Thêm giờ SOA</button>' : '';
+    var soaBtn = may('schedule', 'soa') ? '<button type="button" class="btn" data-act="open-soa">Thêm giờ SOA</button>' : '';
     return shell('<div class="section-head"><div><span class="nav-pair"><button type="button" class="btn" data-act="nav" data-screen="menu">← Menu</button>' + homeButton() + '</span><h2>Thời khóa biểu</h2>' +
       '<p class="help">Một bảng cho buổi sáng, chiều và tối. Mỗi khung giờ của lớp là một buổi trên bảng. Lớp có hai buổi trong tuần hiện ở cả hai buổi đó. Bộ lọc đổi luôn nội dung xuất file. Print (in) in đúng bảng tuần đang hiển thị. Admin bấm thẻ lớp để hủy/đổi buổi hoặc mở danh sách lớp. Dấu ! đỏ ở góc thẻ là buổi chuyển lịch hoặc hủy cuối khóa. Đưa chuột vào dấu ! hoặc chạm giữ để xem chi tiết. Admin thêm giờ SOA (Office) cho FET và chọn Interview, event hoặc Lớp EB. Thẻ SOA nền trắng, chữ đỏ, không tính buổi dạy. Ô giờ SOA ở Mục H vẫn do Admin nhập theo tháng.</p></div>' +
       '<div class="btn-row">' + soaBtn + '<button type="button" class="btn" data-act="week" data-dir="-1">‹ Tuần trước</button>' +
@@ -5984,7 +6676,7 @@
     return shell('<div class="section-head"><div><span class="nav-pair"><button type="button" class="btn" data-act="nav" data-screen="menu">← Menu</button>' + homeButton() + '</span>' +
       '<h2>Theo dõi chuyên cần</h2></div></div>' +
       '<p class="help">Homework progress dùng cùng thư mục lớp với mục A. Chuyên cần tính từ tháng lớp được thiết lập. Lớp khởi điểm giữ trình độ cũ trong tháng lên cấp. Lớp add-in chuyển sang trình độ mới ngay trong tháng đó. Ô buổi đã qua, kể cả buổi trước ngày học viên vào lớp, vẫn đánh dấu được.</p>' +
-      summaryHtml(currentWeekStats(null)) + groupBlocks('homework'));
+      summaryHtml(currentWeekStats(null)) + '<div data-access-view="homework.attend">' + groupBlocks('homework') + '</div>');
   }
 
   function hwBounds(cls) {
@@ -6050,7 +6742,7 @@
       var body = names.length ? names.map(function (name) { return esc(name); }).join(', ') : '<span class="muted">Không có</span>';
       return '<div class="hw-card ' + cls + '"><b>' + title + '</b><span>' + names.length + ' học viên</span><p>' + body + '</p></div>';
     }
-    return '<div class="hw-cards">' +
+    return '<div class="hw-cards" data-access-view="homework.groups">' +
       box('is-perfect', 'Hoàn thành 100% trong tháng', groups.perfect) +
       box('is-high', 'Hoàn thành trên 90% trong tháng', groups.high) +
       box('is-low', 'Học viên hoàn thiện trong 40% đến 80% tổng bài tập tháng', groups.mid) +
@@ -6111,7 +6803,7 @@
       '<button type="button" class="btn" data-act="hw-month" data-dir="1"' + (ui.hwMonth === bounds.last ? ' disabled' : '') + '>Tháng sau ›</button></div></div>' +
       hwCards(board.groups) + tools +
       '<p class="help">Học viên đã dừng nằm cuối bảng. Ô chuyên cần của các em bị khóa và dòng ghi Unavailable.</p>' +
-      '<div class="grid-scroll"><table class="hw-table"><thead><tr>' +
+      '<div class="grid-scroll" data-access-view="homework.attend"><table class="hw-table"><thead><tr>' +
       (pick ? '<th><input type="checkbox" data-hw-all aria-label="Chọn tất cả"></th>' : '') +
       '<th>Học viên</th><th>English name</th>' + headDates + '<th>Tỉ lệ</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
       hwLegend() + detailHtml() + modalHtml());
@@ -6162,7 +6854,7 @@
   }
 
   function classBulkBar() {
-    if (!canEdit() || !ui.classMulti) return '';
+    if (!may('classes', 'roster') || !ui.classMulti) return '';
     var n = Object.keys(ui.classPick || {}).length;
     return '<div class="bulk-bar" id="class-bulk"><strong>Đã chọn <span id="class-bulk-count">' + n + '</span> lớp</strong>' +
       '<div class="class-bulk-fields">' +
@@ -6175,7 +6867,7 @@
   }
 
   function applyClassBulk() {
-    if (deny(canEdit())) return;
+    if (deny(may('classes', 'roster'))) return;
     var fetEl = document.getElementById('bulk-fet');
     var cmEl = document.getElementById('bulk-cm');
     var taEl = document.getElementById('bulk-ta');
@@ -6201,20 +6893,23 @@
     render();
   }
 
-  function dayEditor(schedule) {
+  function dayEditor(schedule, fallbackFet) {
     var map = {};
     (schedule || []).forEach(function (slot) { map[slot.dow] = slot; });
     return L.DAYS.map(function (day) {
       var slot = map[day.dow];
       var on = !!slot;
+      var selected = slot && slot.fet ? slot.fet : (fallbackFet || '');
       return '<div class="day-row" data-day="' + day.dow + '"><label class="checkline"><input type="checkbox" data-day-toggle' + (on ? ' checked' : '') + '> ' + esc(day.label) + '</label>' +
         '<input data-start type="time" value="' + esc(slot ? slot.start : '') + '"' + (on ? '' : ' disabled') + '>' +
-        '<input data-end type="time" value="' + esc(slot ? slot.end : '') + '"' + (on ? '' : ' disabled') + '></div>';
+        '<input data-end type="time" value="' + esc(slot ? slot.end : '') + '"' + (on ? '' : ' disabled') + '>' +
+        '<select data-fet' + (on ? '' : ' disabled') + '>' + staffOptions(fetChoices(), selected) + '</select></div>';
     }).join('');
   }
 
-  function modalShell(title, body, footer) {
-    return '<div class="scrim"><div class="modal" data-stop role="dialog"><div class="dialog-head"><h2>' + title + '</h2>' +
+  function modalShell(title, body, footer, extraClass) {
+    var cls = extraClass ? ' ' + extraClass : '';
+    return '<div class="scrim"><div class="modal' + cls + '" data-stop role="dialog"><div class="dialog-head"><h2>' + title + '</h2>' +
       '<button type="button" class="icon-x" data-act="close-modal" aria-label="Đóng">X</button></div>' +
       body + '<p class="form-error">' + esc(ui.formError) + '</p><div class="modal-foot">' + footer + '</div></div></div>';
   }
@@ -6288,17 +6983,20 @@
       '<label class="field"><span>Mã lớp</span><input name="classCode" required maxlength="40" value="' + esc(editing && editing.classCode ? editing.classCode : '') + '"></label>' +
       '<label class="field"><span>Ngày bắt đầu cấp độ</span><input name="start" type="date" value="' + esc(start) + '" required></label>' +
       startHelp +
-      '<p class="field-label">Lịch học trong tuần (tối đa 7 buổi)</p>' + dayEditor(schedule) +
+      '<p class="field-label">Lịch học trong tuần (tối đa 7 buổi). Mỗi buổi một FET.</p>' + dayEditor(schedule, fet) +
+      (editing
+        ? '<label class="field" id="fet-from-row"><span>Ngày đổi FET (ảnh hưởng giờ tháng của giáo viên)</span><input name="fetFrom" id="f-fet-from" type="date" value="' + esc(L.todayInput(new Date())) + '"></label>' +
+          '<p class="help">Hai buổi của lớp có thể là hai giáo viên khác nhau. Khi FET của một buổi đổi so với lịch đang lưu, phải điền ngày này. Từ ngày đó, giờ Teaching trên Mục H tính cho giáo viên mới. Ô giờ SOA văn phòng trên Mục H không tự đổi.</p>'
+        : '<p class="help">Mỗi buổi chọn một FET. Hai buổi có thể là hai giáo viên khác nhau. Lớp mới không cần ngày đổi FET.</p>') +
       fixedSchedule +
       closeEnd +
-      '<label class="field"><span>FET</span><select name="fet">' + staffOptions(fetChoices(), fet) + '</select></label>' +
       '<label class="field"><span>CM phụ trách</span><select name="cm">' + staffOptions(cmChoices(), cm) + '</select></label>' +
       '<label class="field"><span>PTL (phụ trách lớp)</span><select name="ta">' + staffOptions(ptlChoices(), ta) + '</select></label>' +
       '<p class="help">Bỏ trống FET, CM hoặc PTL thì hồ sơ hiện dấu ?. Nhân sự FET, CM và TA có trong các danh sách này. CM vừa chọn được làm CM, vừa chọn được làm PTL.</p></form>';
     var footer = '<button type="submit" form="class-form" class="btn btn-primary">' + (editing ? 'Lưu lớp' : 'Tạo lớp') + '</button>' +
       (editing ? '<button type="button" class="btn btn-danger" data-act="delete-class">Xóa lớp</button>' : '') +
       '<button type="button" class="btn" data-act="close-modal">Hủy</button>';
-    return modalShell(editing ? 'Sửa thông tin lớp' : 'Thêm lớp mới', body, footer);
+    return modalShell(editing ? 'Sửa thông tin lớp' : 'Thêm lớp mới', body, footer, 'class-modal');
   }
 
   function trialOptions(cls, stu) {
@@ -6700,7 +7398,7 @@
   function scheduleChoiceForm() {
     var cls = findClass(ui.modal.id);
     var fetBox = '';
-    if (cls && canEdit()) {
+    if (cls && may('schedule', 'week')) {
       var key = String(ui.modal.iso || '') + '|' + String(ui.modal.start || '');
       var override = cls.sessionFets && cls.sessionFets[key] ? cls.sessionFets[key] : '';
       var names = {};
@@ -6712,8 +7410,8 @@
       fetBox = '<label class="field"><span>FET phụ trách buổi này</span><select id="session-fet">' + options + '</select></label>' +
         '<p class="help">Mục này chỉ hiện khi buổi đã được chọn. Chọn FET lớp thì buổi dùng FET của lớp. Buổi nào chọn giáo viên khác thì hồ sơ lớp hiện đủ các FET đang phụ trách.</p>';
     }
-    var move = canEdit() ? '<button type="button" class="btn btn-primary" data-act="move-session">Hủy/ đổi buổi</button>' : '';
-    var saveFet = canEdit() ? '<button type="button" class="btn" data-act="save-session-fet">Lưu FET buổi</button>' : '';
+    var move = may('schedule', 'week') ? '<button type="button" class="btn btn-primary" data-act="move-session">Hủy/ đổi buổi</button>' : '';
+    var saveFet = may('schedule', 'week') ? '<button type="button" class="btn" data-act="save-session-fet">Lưu FET buổi</button>' : '';
     return modalShell('Buổi học',
       '<p><b>' + esc(cls ? L.currentName(cls) : '') + '</b></p><p>' + esc(sessionLabel(ui.modal)) + '</p>' + fetBox,
       move + saveFet +
@@ -6781,7 +7479,7 @@
     var posts = items.filter(function (item) { return item.kind === 'post'; });
     var systems = items.filter(function (item) { return item.kind !== 'post'; });
     var composer = '';
-    if (canEdit()) {
+    if (may('feed', 'posts')) {
       var thumbs = (ui.postImages || []).map(function (src, index) {
         return '<span class="thumb"><img src="' + src + '" alt=""><button type="button" class="icon-x" data-act="drop-image" data-index="' + index + '" aria-label="Bỏ ảnh">X</button></span>';
       }).join('');
@@ -6794,12 +7492,12 @@
     }
     var postBody = posts.length ? posts.map(feedCard).join('') : '<p class="muted">Chưa có thông báo nhân sự trong tháng này.</p>';
     var systemBody = systems.length ? systems.map(feedCard).join('') : '<p class="muted">Chưa có thay đổi data trong tháng này.</p>';
-    var suggest = canSuggest() ? '<button type="button" class="btn btn-primary" data-act="suggest-open">Đề xuất</button>' : '';
+    var suggest = canSuggest() ? '<button type="button" class="btn btn-primary" data-act="suggest-open" data-access-view="feed.suggest">Đề xuất</button>' : '';
     return shell('<div class="section-head"><div><span class="nav-pair"><button type="button" class="btn" data-act="nav" data-screen="menu">← Menu</button>' + homeButton() + '</span>' +
       '<h2>Thông báo và đề xuất</h2>' +
       '<p class="help">Mục này là thông báo nhân sự đăng. Thông báo data chỉ ở menu chính. Bấm biểu tượng trên bảng để xem đủ theo tháng.</p></div>' +
       '<div class="btn-row">' + suggest + '</div></div>' +
-      '<section class="feed-frame"><h3>Thông tin cập nhật tháng của nhân sự</h3>' + composer + postBody + '</section>' + modalHtml());
+      '<section class="feed-frame" data-access-view="feed.posts"><h3>Thông tin cập nhật tháng của nhân sự</h3>' + composer + postBody + '</section>' + modalHtml());
   }
 
   function archivePeople() {
@@ -6881,8 +7579,8 @@
         '<h2>Thư viện học viên</h2></div></div>' +
         '<p class="help">Official gồm học viên chính thức và học bổng đang có số thứ tự trên danh sách lớp. Học viên cũ/kết thúc dành cho các em đã dừng học hoặc hết hạn. Học viên xóa ở mục A không vào danh sách này.</p>' +
         '<div class="archive-grid">' +
-        '<button type="button" class="archive-card is-official" data-act="archive-open" data-folder="official"><strong>Official</strong><span>Học viên chính thức</span><span>' + officialN + ' học viên</span></button>' +
-        '<button type="button" class="archive-card is-former" data-act="archive-open" data-folder="former"><strong>Học viên cũ/kết thúc</strong><span>Đã rời danh sách lớp</span><span>' + formerN + ' học viên</span></button></div>');
+        '<button type="button" class="archive-card is-official" data-act="archive-open" data-folder="official" data-access-view="archive.official"><strong>Official</strong><span>Học viên chính thức</span><span>' + officialN + ' học viên</span></button>' +
+        '<button type="button" class="archive-card is-former" data-act="archive-open" data-folder="former" data-access-view="archive.old"><strong>Học viên cũ/kết thúc</strong><span>Đã rời danh sách lớp</span><span>' + formerN + ' học viên</span></button></div>');
     }
     var title = ui.archiveFolder === 'former' ? 'Học viên cũ/kết thúc' : 'Official';
     var source = archivePeople();
@@ -6928,7 +7626,7 @@
       '</select></label></div>' +
       '<p class="help">' + filtered.length + ' / ' + source.length + ' học viên.</p>' +
       purge +
-      '<div class="table-wrap"><table><thead>' + head + '</thead><tbody>' + body + '</tbody></table></div>');
+      '<div class="table-wrap" data-access-view="' + (former ? 'archive.old' : 'archive.official') + '"><table><thead>' + head + '</thead><tbody>' + body + '</tbody></table></div>');
   }
 
   function expireForm() {
@@ -6940,49 +7638,102 @@
       '<button type="button" class="btn" data-act="close-modal">Hủy</button>');
   }
 
+  function ensureSoaDraft() {
+    if (!ui.soaDraft || typeof ui.soaDraft !== 'object') {
+      ui.soaDraft = { fet: '', type: '', month: L.monthKey(new Date()), days: {}, phase: 'pick', rows: [] };
+    }
+    if (!ui.soaDraft.days) ui.soaDraft.days = {};
+    if (!ui.soaDraft.month) ui.soaDraft.month = L.monthKey(new Date());
+    return ui.soaDraft;
+  }
+
+  function soaCalendarHtml(draft) {
+    var month = draft.month || L.monthKey(new Date());
+    var range = L.monthRange(month);
+    var gridStart = L.weekMonday(range.start);
+    var heads = L.DAYS.map(function (day) { return '<span>' + esc(day.short) + '</span>'; }).join('');
+    var cells = '';
+    for (var i = 0; i < 42; i++) {
+      var day = L.addDays(gridStart, i);
+      var iso = L.isoDay(day);
+      var inMonth = day.getMonth() === range.start.getMonth() && day.getFullYear() === range.start.getFullYear();
+      if (!inMonth) {
+        cells += '<span class="exam-day is-out">' + day.getDate() + '</span>';
+        continue;
+      }
+      var on = draft.days && draft.days[iso];
+      cells += '<button type="button" class="exam-day' + (on ? ' is-exam' : '') + '" data-act="soa-day" data-iso="' + esc(iso) + '">' + day.getDate() + '</button>';
+    }
+    var prev = L.monthKey(L.addMonths(range.start, -1));
+    var next = L.monthKey(L.addMonths(range.start, 1));
+    return '<div class="soa-cal-nav"><button type="button" class="btn" data-act="soa-month" data-month="' + esc(prev) + '">Tháng trước</button><b>' + esc(L.monthLabel(month)) + '</b><button type="button" class="btn" data-act="soa-month" data-month="' + esc(next) + '">Tháng sau</button></div>' +
+      '<div class="exam-cal-head">' + heads + '</div><div class="exam-cal" id="soa-cal">' + cells + '</div>';
+  }
+
   function soaForm() {
+    var draft = ensureSoaDraft();
+    if (draft.phase === 'hours') {
+      var rows = (draft.rows || []).map(function (row, index) {
+        return '<div class="soa-hour-row"><span>' + esc(L.formatDMY(row.date)) + '</span>' +
+          '<label>Giờ bắt đầu <input data-soa-start data-index="' + index + '" type="time" value="' + esc(row.start || '16:30') + '"></label>' +
+          '<label>Giờ kết thúc <input data-soa-end data-index="' + index + '" type="time" value="' + esc(row.end || '17:30') + '"></label></div>';
+      }).join('');
+      return modalShell('Giờ SOA từng ngày',
+        '<p class="help">Đã chọn ' + (draft.rows || []).length + ' buổi cho ' + esc(draft.fet) + ' · ' + esc(draft.type) + '. Giờ mặc định 4:30 P.M – 5:30 P.M. Sửa từng ngày rồi lưu. Thẻ SOA không tính buổi dạy và không ghi vào ô giờ SOA Mục H.</p>' +
+        '<div class="soa-hour-list">' + (rows || '<p class="muted">Chưa có ngày.</p>') + '</div>',
+        '<button type="button" class="btn btn-primary" data-act="soa-save">Lưu các buổi</button>' +
+        '<button type="button" class="btn" data-act="soa-back">Chọn lại ngày</button>' +
+        '<button type="button" class="btn" data-act="close-modal">Hủy</button>');
+    }
     return modalShell('Thêm giờ SOA',
       '<form id="soa-form">' +
       '<label class="field"><span>FET</span><select name="fet" required><option value="">Chọn giáo viên</option>' +
-      fetChoices().map(function (name) { return '<option value="' + esc(name) + '">' + esc(name) + '</option>'; }).join('') +
+      fetChoices().map(function (name) { return '<option value="' + esc(name) + '"' + (draft.fet === name ? ' selected' : '') + '>' + esc(name) + '</option>'; }).join('') +
       '</select></label>' +
       '<label class="field"><span>Loại giờ</span><select name="soaType" required><option value="">Chọn loại giờ</option>' +
-      SOA_TYPES.map(function (type) { return '<option value="' + esc(type) + '">' + esc(type) + '</option>'; }).join('') +
+      SOA_TYPES.map(function (type) { return '<option value="' + esc(type) + '"' + (draft.type === type ? ' selected' : '') + '>' + esc(type) + '</option>'; }).join('') +
       '</select></label>' +
-      '<label class="field"><span>Ngày</span><input name="date" type="date" value="' + esc(L.todayInput(new Date())) + '" required></label>' +
-      '<label class="field"><span>Giờ bắt đầu</span><input name="start" type="time" value="17:30" required></label>' +
-      '<label class="field"><span>Giờ kết thúc</span><input name="end" type="time" value="19:00" required></label>' +
-      '<p class="help">Thẻ SOA nền trắng, chữ đỏ trên lịch Mục B. Không tính buổi dạy và không ghi vào ô giờ SOA của Mục H.</p></form>',
-      '<button type="submit" form="soa-form" class="btn btn-primary">Thêm vào lịch</button>' +
+      soaCalendarHtml(draft) +
+      '<p class="help">Chọn nhiều ngày trên lịch tháng, rồi bấm Xác nhận. Sau đó sửa giờ từng ngày. Giờ mặc định 4:30 P.M – 5:30 P.M. Thẻ SOA nền trắng, chữ đỏ, không tính buổi dạy và không ghi ô giờ SOA Mục H.</p></form>',
+      '<button type="button" class="btn btn-primary" data-act="soa-confirm">Xác nhận các ngày</button>' +
       '<button type="button" class="btn" data-act="close-modal">Hủy</button>');
   }
 
-  function saveSoa(form) {
-    if (deny(canEdit())) return;
-    var data = new FormData(form);
-    var fet = String(data.get('fet') || '').trim();
-    var type = String(data.get('soaType') || '');
-    var date = L.parseDateInput(data.get('date'));
-    var start = String(data.get('start') || '');
-    var end = String(data.get('end') || '');
-    if (!fet) { showFormError('Chọn giáo viên FET.'); return; }
-    if (SOA_TYPES.indexOf(type) < 0) { showFormError('Chọn loại giờ Interview, event hoặc Lớp EB.'); return; }
-    if (!date) { showFormError('Chọn ngày.'); return; }
-    if (!start || !end || start >= end) { showFormError('Giờ kết thúc phải sau giờ bắt đầu.'); return; }
+  function saveSoaHours() {
+    if (deny(may('schedule', 'soa'))) return;
+    var draft = ensureSoaDraft();
+    var starts = document.querySelectorAll('[data-soa-start]');
+    var ends = document.querySelectorAll('[data-soa-end]');
+    var rows = [];
+    for (var i = 0; i < (draft.rows || []).length; i++) {
+      var start = starts[i] ? String(starts[i].value || '') : '';
+      var end = ends[i] ? String(ends[i].value || '') : '';
+      if (!start || !end || start >= end) {
+        showFormError('Giờ kết thúc phải sau giờ bắt đầu ở từng ngày.');
+        return;
+      }
+      rows.push({ date: draft.rows[i].date, start: start, end: end });
+    }
+    if (!rows.length) { showFormError('Chưa có ngày.'); return; }
+    if (!draft.fet) { showFormError('Chọn giáo viên FET.'); return; }
+    if (SOA_TYPES.indexOf(draft.type) < 0) { showFormError('Chọn loại giờ Interview, event hoặc Lớp EB.'); return; }
     if (!state.soaSlots) state.soaSlots = [];
-    state.soaSlots.push({
-      id: L.uid(),
-      fet: fet,
-      type: type,
-      date: L.isoDay(date),
-      start: start,
-      end: end
+    rows.forEach(function (row) {
+      state.soaSlots.push({
+        id: L.uid(),
+        fet: draft.fet,
+        type: draft.type,
+        date: row.date,
+        start: row.start,
+        end: row.end
+      });
     });
     soaSeen = true;
     ui.modal = null;
+    ui.soaDraft = null;
     ui.formError = '';
     save();
-    toast('Đã thêm giờ SOA.');
+    toast('Đã thêm ' + rows.length + ' giờ SOA.');
     render();
   }
 
@@ -7008,6 +7759,10 @@
     if (ui.modal.type === 'dup-student') return dupStudentForm();
     if (ui.modal.type === 'care-cell') return careCellForm();
     if (ui.modal.type === 'rank-scale') return rankScaleForm();
+    if (ui.modal.type === 'order-hold') return orderHoldForm();
+    if (ui.modal.type === 'book-debt') return bookDebtForm();
+    if (ui.modal.type === 'book-gap-edit') return bookGapEditForm();
+    if (ui.modal.type === 'book-gap-details') return bookGapDetailsForm();
     return '';
   }
 
@@ -7064,7 +7819,7 @@
   }
 
   function saveStaffInfo() {
-    if (deny(canEdit()) || !ui.modal || ui.modal.type !== 'edit-staff') return;
+    if (deny(may('staff', 'teaching') || may('staff', 'soa')) || !ui.modal || ui.modal.type !== 'edit-staff') return;
     var name = ui.modal.name;
     var month = ui.modal.month;
     if (!name || !/^\d{4}-\d{2}$/.test(month || '')) return;
@@ -7258,7 +8013,7 @@
   }
 
   function savePerson() {
-    if (deny(canEdit()) || !ui.modal || ui.modal.type !== 'people-form') return;
+    if (deny(may('personnel', 'people')) || !ui.modal || ui.modal.type !== 'people-form') return;
     var draft = peopleDraftFromFields();
     ui.modal.draft = draft;
     var nameEl = document.getElementById('people-name');
@@ -7322,7 +8077,7 @@
   }
 
   function viewPerson(row) {
-    var edit = canEdit()
+    var edit = may('personnel', 'people')
       ? '<button type="button" class="btn btn-primary" data-act="people-edit" data-key="' + esc(row.key) + '">Sửa</button>'
       : '';
     return shell('<div class="section-head"><div><span class="nav-pair"><button type="button" class="btn" data-act="people-back">← Danh sách</button>' + homeButton() + '</span>' +
@@ -7333,7 +8088,7 @@
       '<p><b>Chức vụ:</b> ' + esc(positionText(row.position)) + '</p>' +
       '<p><b>Ngày sinh:</b> ' + esc(showDob(row.dob)) + '</p>' +
       '<p><b>Giới tính:</b> ' + esc(showText(row.gender)) + '</p></article>' +
-      (canEdit() ? '' : '<p class="help">Tài khoản này chỉ xem nhân sự.</p>') +
+      (may('personnel', 'people') ? '' : '<p class="help">Tài khoản này chỉ xem nhân sự.</p>') +
       modalHtml());
   }
 
@@ -7350,7 +8105,7 @@
     function findText(row) {
       return (row.name + ' ' + row.code + ' ' + positionText(row.position) + ' ' + (row.gender || '')).toLowerCase();
     }
-    var table = '<div class="table-wrap"><table class="people-table"><thead><tr>' +
+    var table = '<div class="table-wrap" data-access-view="personnel.people"><table class="people-table"><thead><tr>' +
       '<th>Tên nhân sự</th><th>Mã nhân sự</th><th>Chức vụ</th><th>Ngày sinh</th><th>Giới tính</th><th></th>' +
       '</tr></thead><tbody>' + rows.map(function (row) {
         var blob = findText(row);
@@ -7360,7 +8115,7 @@
           '</td><td>' + esc(showText(row.gender)) + '</td><td><button type="button" class="btn" data-act="people-open" data-key="' +
           esc(row.key) + '">Chi tiết</button></td></tr>';
       }).join('') + '</tbody></table></div>';
-    var list = '<div class="people-list">' + rows.map(function (row) {
+    var list = '<div class="people-list" data-access-view="personnel.people">' + rows.map(function (row) {
       var blob = findText(row);
       var hide = query && blob.indexOf(query) < 0 ? ' hidden' : '';
       return '<article class="people-line" data-person data-find="' + esc(blob) + '"' + hide + '><p><b>' + esc(row.name) +
@@ -7369,14 +8124,14 @@
     }).join('') + '</div>';
     return shell('<div class="section-head"><div><span class="nav-pair"><button type="button" class="btn" data-act="nav" data-screen="menu">← Menu</button>' + homeButton() + '</span>' +
       '<h2>Quản lý nhân sự</h2><p class="meta">Mục J</p></div>' +
-      (canEdit() ? '<button type="button" class="btn btn-primary" data-act="people-add">+ Thêm nhân sự</button>' : '') +
+      (may('personnel', 'people') ? '<button type="button" class="btn btn-primary" data-act="people-add">+ Thêm nhân sự</button>' : '') +
       '</div><div class="btn-row">' +
       '<button type="button" class="btn' + (layout !== 'list' ? ' btn-primary' : '') + '" data-act="people-layout" data-layout="table">Dạng bảng</button>' +
       '<button type="button" class="btn' + (layout === 'list' ? ' btn-primary' : '') + '" data-act="people-layout" data-layout="list">Dạng danh sách</button></div>' +
       '<label class="field class-q"><span>Tìm nhân sự</span><input id="people-q" placeholder="Tên, mã hoặc chức vụ" autocomplete="off" value="' + esc(ui.peopleQuery || '') + '"></label>' +
       '<p class="help">Danh sách gồm tài khoản nhân sự và người đang là CM, FET hoặc TA trên lớp. Bấm Chi tiết để xem tên, mã, chức vụ, ngày sinh và giới tính. Admin sửa các mục này. CM là Class Manager, EC là Educational Consultant, FET là Foreign English Teacher, TA là Teaching Assistant, BSA chỉ xem mục A, F, J, K, L, BM là Branch Manager, BAM là Branch Administrative Manager, FBM là Floating Branch Manager, TTL là Training Team Leader, ATL là Administrative Team Leader. Tạo nhân sự FET, CM hoặc TA thì tên đó vào danh sách chọn tương ứng. CM cũng vào danh sách PTL.</p>' +
       (rows.length ? (layout === 'list' ? list : table) : '<p class="muted">Chưa có nhân sự.</p>') +
-      (canEdit() ? '' : '<p class="help">Tài khoản này chỉ xem nhân sự.</p>') +
+      (may('personnel', 'people') ? '' : '<p class="help">Tài khoản này chỉ xem nhân sự.</p>') +
       modalHtml());
   }
 
@@ -7396,7 +8151,7 @@
     }
     (L.FET || []).forEach(add);
     (state.classes || []).forEach(function (cls) {
-      String(cls && cls.fet || '').split(',').forEach(add);
+      L.classFetNames(cls).forEach(add);
     });
     return names;
   }
@@ -7407,19 +8162,19 @@
       var row = (state.staffBook && state.staffBook[name]) || { code: '', soa: {} };
       var minutes = L.teachingMinutes(state.classes, name, month);
       var soaValue = row.soa && row.soa[month] ? row.soa[month] : '';
-      var editBtn = canEdit()
+      var editBtn = (may('staff', 'teaching') || may('staff', 'soa'))
         ? '<button type="button" class="btn" data-act="edit-staff" data-name="' + esc(name) + '">Sửa thông tin</button>'
         : '';
       return '<article class="staff-card"><h3>' + esc(name) + '</h3><p class="meta">FET</p>' +
         '<p>Mã nhân sự: ' + esc(row.code || '—') + '</p>' +
-        '<p class="staff-hours">Giờ Teaching: <b>' + esc(L.formatHours(minutes)) + '</b></p>' +
-        '<p>Giờ SOA: ' + esc(soaValue || '—') + '</p>' + editBtn + '</article>';
+        '<p class="staff-hours" data-access-view="staff.teaching">Giờ Teaching: <b>' + esc(L.formatHours(minutes)) + '</b></p>' +
+        '<p data-access-view="staff.soa">Giờ SOA: ' + esc(soaValue || '—') + '</p>' + editBtn + '</article>';
     }).join('');
     return shell('<div class="section-head"><div><span class="nav-pair"><button type="button" class="btn" data-act="nav" data-screen="menu">← Menu</button>' + homeButton() + '</span>' +
       '<h2>Công giáo viên</h2><p class="meta">Mục H</p></div></div>' +
       '<label class="field dash-month"><span>Tháng</span><input id="staff-month" type="month" value="' + esc(month) + '"></label>' +
       '<p class="help">Giờ Teaching cộng mỗi buổi trong tháng theo khung giờ của lớp. Một buổi 5:30–7:30 là 2 giờ, tháng cộng mọi buổi của giáo viên đó. Giờ SOA là giờ OFFICE. Admin bấm Sửa thông tin để cập nhật mã nhân sự và giờ SOA của tháng đang xem. Khối Interview, event và Lớp EB trên lịch Mục B là thẻ riêng, không cộng vào ô này và không tính giờ Teaching.</p>' +
-      (canEdit() ? '' : '<p class="help">Tài khoản này chỉ xem công giáo viên.</p>') +
+      ((may('staff', 'teaching') || may('staff', 'soa')) ? '' : '<p class="help">Tài khoản này chỉ xem công giáo viên.</p>') +
       '<div class="staff-grid-cards">' + (cards || '<p class="muted">Chưa có FET.</p>') + '</div>' + modalHtml());
   }
 
@@ -7845,7 +8600,7 @@
         '<div class="btn-row"><button type="button" class="btn" data-act="dict-speak" data-kind="sentence" data-lang="' + srcLang + '">Nghe câu</button>' +
         '<button type="button" class="btn" data-act="dict-speak" data-kind="sentence-vi" data-lang="' + dstLang + '">Nghe bản dịch</button></div>';
     }
-    return '<section class="dict-sentence" id="dict-sentence-box"><h3>Dịch câu</h3>' +
+    return '<section class="dict-sentence" id="dict-sentence-box" data-access-view="dictionary.translate"><h3>Dịch câu</h3>' +
       '<p class="help">Nhập một câu tiếng Anh hoặc tiếng Việt. Nghe câu gốc và bản dịch bằng giọng đọc của máy.</p>' +
       '<label class="field"><span>Câu</span><textarea id="dict-sentence" maxlength="450">' + esc(d.sentence || '') + '</textarea></label>' +
       '<div class="btn-row"><button type="button" class="btn btn-primary" data-act="dict-sentence">Dịch câu</button></div>' +
@@ -8016,7 +8771,7 @@
     return shell('<div class="section-head"><div><span class="nav-pair"><button type="button" class="btn" data-act="nav" data-screen="menu">← Menu</button>' + homeButton() + '</span>' +
       '<h2>Dictionary</h2><p class="meta">Mục I</p><span class="comic-meta">Bản meta thử nghiệm</span></div></div>' +
       '<p class="help">Tra như một từ điển: từ tiếng Anh, nghĩa tiếng Việt, mức CEFR, định nghĩa hai thứ tiếng, ví dụ và từ đồng nghĩa. Gõ tiếng Anh hoặc tiếng Việt để hiện gợi ý. Dịch một câu rồi nghe câu đó và các ví dụ. File nghe lấy từ Google Dictionary và bản ghi mở trên Wikimedia Commons.</p>' +
-      '<label class="field dict-search"><span>Từ vựng</span><input id="dict-q" placeholder="tiếng Anh hoặc tiếng Việt" autocomplete="off" value="' + esc(d.query || '') + '">' +
+      '<label class="field dict-search" data-access-view="dictionary.lookup"><span>Từ vựng</span><input id="dict-q" placeholder="tiếng Anh hoặc tiếng Việt" autocomplete="off" value="' + esc(d.query || '') + '">' +
       '<div id="dict-suggest" class="dict-suggest"' + (suggests ? '' : ' hidden') + '>' + suggests + '</div></label>' +
       '<div class="btn-row"><button type="button" class="btn btn-primary" data-act="dict-lookup">Tra từ</button></div>' +
       body + dictSentenceHtml(d));
@@ -8076,7 +8831,11 @@
     var nextKey = '';
     var shot = null;
     try {
-      if (ui.user && ui.screen !== 'login' && !screenAllowed(ui.screen)) ui.screen = 'menu';
+      if (ui.user && ui.screen !== 'login' && ui.screen !== 'menu' && !screenAllowed(ui.screen)) {
+        toast('Nhóm tài khoản này không mở mục này.');
+        ui.screen = 'menu';
+        ui.modal = null;
+      }
       if (ui.user && ui.screen !== 'login') {
         releaseHeldScreen();
         sweepRoster();
@@ -8138,6 +8897,104 @@
         });
       });
     }
+    paintOrderRopes();
+    paintMiniToggles();
+    paintAccess();
+  }
+
+  function paintAccess() {
+    if (!ui.user || roleKey() === 'admin') return;
+    document.querySelectorAll('[data-access-view]').forEach(function (el) {
+      var bits = String(el.getAttribute('data-access-view') || '').split('.');
+      if (bits.length < 2) return;
+      el.hidden = !canSeeTable(bits[0], bits[1]);
+    });
+    document.querySelectorAll('[data-access-edit]').forEach(function (el) {
+      var bits = String(el.getAttribute('data-access-edit') || '').split('.');
+      if (bits.length < 2) return;
+      el.hidden = !may(bits[0], bits[1]);
+    });
+  }
+
+  function paintMiniToggles() {
+    var wraps = document.querySelectorAll('.table-wrap');
+    var seq = 0;
+    wraps.forEach(function (wrap) {
+      if (wrap.closest('.book-gap-dock') || wrap.closest('.book-debt-dock') || wrap.closest('.modal')) return;
+      var id = wrap.id || '';
+      if (!id) {
+        var table = wrap.querySelector('table[id]');
+        if (table) id = table.id;
+      }
+      if (!id) {
+        id = 'mini-table-' + seq;
+        seq += 1;
+      }
+      wrap.setAttribute('data-mini-panel', id);
+      var prev = wrap.previousElementSibling;
+      if (prev && prev.getAttribute && prev.getAttribute('data-act') === 'mini-toggle' && prev.getAttribute('data-mini') === id) return;
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'btn mini-toggle';
+      btn.setAttribute('data-act', 'mini-toggle');
+      btn.setAttribute('data-mini', id);
+      btn.textContent = 'Mở rộng';
+      if (wrap.parentNode) wrap.parentNode.insertBefore(btn, wrap);
+    });
+  }
+
+  function drawOrderRopes() {
+    var board = document.querySelector('.order-board');
+    var svg = board ? board.querySelector('.order-ropes') : null;
+    if (!board || !svg) return;
+    var rows = {};
+    board.querySelectorAll('[data-order-row]').forEach(function (tr) {
+      rows[tr.getAttribute('data-order-row')] = tr;
+    });
+    var boardRect = board.getBoundingClientRect();
+    var w = board.offsetWidth || 0;
+    var h = board.offsetHeight || 0;
+    if (!w || !h) {
+      svg.innerHTML = '';
+      return;
+    }
+    svg.setAttribute('width', String(w));
+    svg.setAttribute('height', String(h));
+    svg.setAttribute('viewBox', '0 0 ' + w + ' ' + h);
+    var paths = '';
+    Object.keys(rows).forEach(function (id) {
+      var tr = rows[id];
+      var targetId = tr.getAttribute('data-order-target');
+      if (!targetId || targetId === id || !rows[targetId]) return;
+      var fromCell = tr.querySelector('.order-name') || tr;
+      var toCell = rows[targetId].querySelector('.order-name') || rows[targetId];
+      var from = fromCell.getBoundingClientRect();
+      var to = toCell.getBoundingClientRect();
+      var x1 = Math.round((from.right - boardRect.left - 4) * 10) / 10;
+      var y1 = Math.round((from.top - boardRect.top + from.height / 2) * 10) / 10;
+      var x2 = Math.round((to.right - boardRect.left - 4) * 10) / 10;
+      var y2 = Math.round((to.top - boardRect.top + to.height / 2) * 10) / 10;
+      var pull = 42;
+      var d = 'M ' + x1 + ' ' + y1 + ' C ' + (x1 + pull) + ' ' + y1 + ', ' + (x2 + pull) + ' ' + y2 + ', ' + x2 + ' ' + y2;
+      paths += '<path class="order-rope" d="' + d + '" />' +
+        '<path class="order-rope-face" d="' + d + '" />' +
+        '<circle class="order-knot" cx="' + x1 + '" cy="' + y1 + '" r="5" />' +
+        '<circle class="order-knot" cx="' + x2 + '" cy="' + y2 + '" r="5" />';
+    });
+    svg.innerHTML = '<defs><pattern id="order-rope-tex" patternUnits="userSpaceOnUse" width="8" height="8" patternTransform="rotate(28)">' +
+      '<rect width="8" height="8" fill="#c4a574"/>' +
+      '<rect width="4" height="8" fill="#8a5a2b"/>' +
+      '<rect width="8" height="2" fill="#f3e2c4"/>' +
+      '</pattern></defs>' + paths;
+  }
+
+  function paintOrderRopes() {
+    drawOrderRopes();
+    if (paintOrderRopes.frame) cancelAnimationFrame(paintOrderRopes.frame);
+    paintOrderRopes.frame = requestAnimationFrame(function () {
+      paintOrderRopes.frame = 0;
+      drawOrderRopes();
+    });
   }
 
   function pinBars() {
@@ -8161,13 +9018,74 @@
     form.querySelectorAll('[data-day]').forEach(function (row) {
       var on = row.querySelector('[data-day-toggle]').checked;
       if (!on) return;
-      slots.push({
+      var fetPick = row.querySelector('[data-fet]');
+      var slot = {
         dow: Number(row.getAttribute('data-day')),
         start: row.querySelector('[data-start]').value,
         end: row.querySelector('[data-end]').value
-      });
+      };
+      var fetName = fetPick ? String(fetPick.value || '').trim() : '';
+      if (fetName) slot.fet = fetName;
+      slots.push(slot);
     });
     return slots;
+  }
+
+  function joinFetNames(slots) {
+    var seen = {};
+    var out = [];
+    (slots || []).forEach(function (slot) {
+      String(slot && slot.fet || '').split(',').forEach(function (part) {
+        var name = part.trim();
+        if (!name || seen[name]) return;
+        seen[name] = true;
+        out.push(name);
+      });
+    });
+    return out.join(', ');
+  }
+
+  function fetOfSlot(slot, fallback) {
+    var name = String(slot && slot.fet || '').trim();
+    return name || String(fallback || '').trim();
+  }
+
+  function fetsChanged(cls, slots) {
+    var oldMap = {};
+    (cls.schedule || []).forEach(function (slot) { oldMap[Number(slot.dow)] = fetOfSlot(slot, cls.fet); });
+    for (var i = 0; i < slots.length; i++) {
+      var next = String(slots[i].fet || '').trim();
+      var prev = Object.prototype.hasOwnProperty.call(oldMap, Number(slots[i].dow)) ? oldMap[Number(slots[i].dow)] : String(cls.fet || '').trim();
+      if (next !== prev) return true;
+    }
+    return false;
+  }
+
+  function stampHistoricFet(cls) {
+    var fallback = String(cls.fet || '').trim();
+    function stamp(list) {
+      return (list || []).map(function (slot) {
+        var next = { dow: Number(slot.dow), start: String(slot.start || ''), end: String(slot.end || '') };
+        var named = fetOfSlot(slot, fallback);
+        if (named) next.fet = named;
+        return next;
+      }).filter(function (slot) { return !isNaN(slot.dow) && slot.start && slot.end; });
+    }
+    cls.schedule = stamp(cls.schedule);
+    (cls.scheduleRevisions || []).forEach(function (rev) {
+      if (rev && Array.isArray(rev.slots)) rev.slots = stamp(rev.slots);
+    });
+  }
+
+  function slotsWithOldFet(cls, slots) {
+    var oldMap = {};
+    (cls.schedule || []).forEach(function (slot) { oldMap[Number(slot.dow)] = fetOfSlot(slot, cls.fet); });
+    return slots.map(function (slot) {
+      var next = { dow: slot.dow, start: slot.start, end: slot.end };
+      var named = oldMap[Number(slot.dow)] || String(cls.fet || '').trim();
+      if (named) next.fet = named;
+      return next;
+    });
   }
 
   function validateSchedule(slots) {
@@ -8303,8 +9221,7 @@
 
   function saveClass(form) {
     var editingClass = !!(ui.modal && ui.modal.type === 'edit-class');
-    if (editingClass) { if (deny(canEdit())) return; }
-    else if (deny(canEdit())) return;
+    if (deny(may('classes', 'roster'))) return;
     var slots = readSchedule(form);
     var problem = validateSchedule(slots);
     if (problem) { showFormError(problem); return; }
@@ -8342,14 +9259,30 @@
         start: data.get('start')
       });
       if (edited.error) { showFormError(edited.error); return; }
-      if (fixOn && fixOn.checked) {
+      var changedFet = fetsChanged(cls, slots);
+      var fetFromRaw = String(data.get('fetFrom') || '');
+      if (changedFet && !L.parseDateInput(fetFromRaw)) {
+        showFormError('Điền ngày đổi FET. Ngày này quyết định từ buổi nào giờ dạy trên Mục H chuyển sang giáo viên mới.');
+        return;
+      }
+      if (changedFet) stampHistoricFet(cls);
+      var fixChecked = !!(fixOn && fixOn.checked);
+      if (changedFet && fixChecked && String(fetFromRaw).slice(0, 10) !== String(data.get('fixFrom') || '').slice(0, 10)) {
+        var timed = L.applyFixedSchedule(cls, slotsWithOldFet(cls, slots), data.get('fixFrom'));
+        if (timed.error) { showFormError(timed.error); return; }
+        var fetApplied = L.applyFixedSchedule(cls, slots, fetFromRaw);
+        if (fetApplied.error) { showFormError(fetApplied.error); return; }
+      } else if (changedFet) {
+        var fetOnly = L.applyFixedSchedule(cls, slots, fetFromRaw);
+        if (fetOnly.error) { showFormError(fetOnly.error); return; }
+      } else if (fixChecked) {
         var applied = L.applyFixedSchedule(cls, slots, data.get('fixFrom'));
         if (applied.error) { showFormError(applied.error); return; }
       } else {
         L.writeStandingSchedule(cls, slots);
       }
       if (cls.kind !== 'custom') cls.kind = String(data.get('kind') || '') === 'addon' ? 'addon' : 'starter';
-      cls.fet = String(data.get('fet') || '');
+      cls.fet = joinFetNames(slots);
       cls.cm = String(data.get('cm') || '');
       cls.ta = String(data.get('ta') || '');
       cls.classCode = classCode;
@@ -8392,7 +9325,7 @@
       gradeId: grade.id,
       startDate: data.get('start'),
       schedule: slots,
-      fet: String(data.get('fet') || ''),
+      fet: joinFetNames(slots),
       cm: String(data.get('cm') || ''),
       ta: String(data.get('ta') || ''),
       kind: kind,
@@ -8578,7 +9511,7 @@
   }
 
   function saveDetail() {
-    if (deny(canEdit())) return;
+    if (deny(may('classes', 'students'))) return;
     var found = findStudent(ui.detailId);
     if (!found) return;
     var phone = document.getElementById('d-phone');
@@ -8595,6 +9528,7 @@
       notes.push({ id: row.getAttribute('data-id') || L.uid(), month: month, text: text });
     });
     found.stu.notes = notes;
+    refreshBookGap();
     var bookEl = document.getElementById('d-book');
     var bookEl2 = document.getElementById('d-book-2');
     var selfEl = document.getElementById('d-pec-self');
@@ -9355,9 +10289,16 @@
     }).join('');
     root.innerHTML = '<h1>' + cellHtml(spec.title || APP_TITLE) + '</h1>' + meta +
       '<table><thead><tr>' + head + '</tr></thead><tbody>' + body + '</tbody></table>';
+    var covered = [];
+    Array.prototype.forEach.call(document.body.children, function (el) {
+      if (el.id === 'print-root') return;
+      el.setAttribute('data-print-hide', '1');
+      covered.push(el);
+    });
     document.body.classList.add('is-printing');
     function cleanup() {
       document.body.classList.remove('is-printing');
+      covered.forEach(function (el) { el.removeAttribute('data-print-hide'); });
       root.innerHTML = '';
       window.removeEventListener('afterprint', cleanup);
     }
@@ -9376,7 +10317,7 @@
   }
 
   function exportSchedule(kind) {
-    if (deny(canExportClasses())) return;
+    if (deny(canExportScreen('schedule'))) return;
     var model = scheduleModel();
     exportSheet(scheduleSpec(model), kind, 'OceanEDU_thoi_khoa_bieu_' + L.isoDay(model.stats.grid.weekStart));
     if (kind !== 'print') toast('Đã xuất thời khóa biểu.');
@@ -9443,7 +10384,7 @@
   }
 
   function exportCare(kind) {
-    if (deny(canExportClasses())) return;
+    if (deny(canExportScreen('care'))) return;
     var cls = findClass(ui.careClassId);
     if (!cls) return;
     var month = careMonthKey();
@@ -9499,10 +10440,10 @@
   }
 
   function exportRemarks(kind) {
-    if (deny(canExportClasses())) return;
+    if (deny(canExportScreen('remarks'))) return;
     var cls = findClass(ui.remarkOpenClass || ui.remarkClassId || ui.remarkReadId);
     if (!cls) { toast('Mở một lớp trước khi xuất.'); return; }
-    var spec = remarkSpec(cls, !canEdit());
+    var spec = remarkSpec(cls, !may('remarks', 'slips'));
     if (!spec.rows.length) { toast('Không có nhận xét để xuất.'); return; }
     exportSheet(spec, kind, 'OceanEDU_nhan_xet_' + L.currentName(cls));
     if (kind !== 'print') toast('Đã xuất nhận xét học viên.');
@@ -9587,6 +10528,35 @@
       headers: headers,
       rows: rows
     };
+  }
+
+  function exportCurriculum(kind) {
+    if (deny(canExportScreen('curriculum'))) return;
+    var cls = findClass(ui.curriculumId);
+    if (!cls) return;
+    var level = curriculumLevelOf(cls);
+    var catalog = L.classLevelBooks(cls, level);
+    var showSlots = catalog.length > 2 ? Math.min(catalog.length, 6) : 2;
+    var chosen = curriculumColumns(catalog, showSlots).filter(function (col) { return bookColOn(col.key); });
+    var ordered = curriculumRoster(cls);
+    if (!chosen.length) { toast('Chọn ít nhất một cột.'); return; }
+    if (!ordered.length) { toast('Không có học viên để xuất.'); return; }
+    var grade = L.gradeById(level && (level.gradeId || cls.gradeId));
+    exportSheet({
+      title: state.settings.title,
+      meta: [L.currentName(cls), gradeText(grade, cls), level && level.to ? 'Cấp độ cũ' : 'Cấp độ hiện tại'],
+      headers: chosen.map(function (col) { return col.fileLabel || col.label; }),
+      rows: ordered.map(function (stu, index) {
+        var rec = L.bookOf(stu, level);
+        return {
+          kind: 'data',
+          cells: chosen.map(function (col) { return curriculumCell(col, stu, rec, index, cls, catalog); })
+        };
+      }),
+      minCol: 72,
+      maxCol: 220
+    }, kind, 'OceanEDU_giao_trinh_' + L.currentName(cls));
+    if (kind !== 'print') toast('Đã xuất giáo trình.');
   }
 
   function printStudents() {
@@ -9887,6 +10857,139 @@
     return state.accounts.filter(function (acc) { return acc.role === 'admin' && acc.id !== exceptId; }).length;
   }
 
+  function applyPayNote(studentId) {
+    if (deny(may('curriculum', 'sales'))) return;
+    var found = findStudent(studentId);
+    if (!found) { toast('Không thấy học viên.'); return; }
+    var input = null;
+    document.querySelectorAll('[data-pay-note]').forEach(function (el) {
+      if (el.getAttribute('data-pay-note') === studentId) input = el;
+    });
+    var note = String(input ? input.value : '').replace(/\s+/g, ' ').trim().slice(0, 160);
+    var cls = found.cls;
+    var stu = found.stu;
+    var levels = cls.levelHistory && cls.levelHistory.length ? cls.levelHistory : [L.currentLevel(cls)];
+    levels.forEach(function (level) {
+      if (!level) return;
+      var catalog = L.classLevelBooks(cls, level);
+      if (!catalog.length) return;
+      var rec = L.bookOf(stu, level);
+      var books = (rec.books || []).map(function (item) {
+        var slot = { status: item.status, statusAt: item.statusAt || '' };
+        if (item && item.payNote) slot.payNote = item.payNote;
+        return slot;
+      });
+      var touched = false;
+      catalog.forEach(function (book, index) {
+        var slot = books[index];
+        if (!slot || slot.status !== 'issued-unpaid') return;
+        touched = true;
+        if (note) slot.payNote = note;
+        else delete slot.payNote;
+      });
+      if (!touched) return;
+      if (!stu.curriculum || typeof stu.curriculum !== 'object' || Array.isArray(stu.curriculum)) stu.curriculum = {};
+      var key = L.levelKey(level);
+      var first = books[0] || { status: rec.bookStatus, statusAt: rec.bookStatusAt || '' };
+      stu.curriculum[key] = L.normalizeBook({
+        books: books,
+        bookStatus: first.status,
+        bookStatusAt: first.statusAt,
+        pecMode: rec.pecMode,
+        pecUser: rec.pecUser,
+        pecPass: rec.pecPass,
+        orderHold: rec.orderHold,
+        pecOn: rec.pecOn
+      });
+    });
+    refreshBookGap();
+    save();
+    toast(note ? 'Đã ghi note đóng bù.' : 'Đã bỏ note đóng bù.');
+    render();
+  }
+
+  function roleAccessBox(roleId) {
+    return ACCESS_BOOK.map(function (muc) {
+      var row = accessFor(roleId, muc.id);
+      var seeLines = muc.tables.map(function (table) {
+        return '<label class="checkline access-nest"><input type="checkbox" data-role-see="' + roleId + '.' + muc.id + '.' + table.id + '"' + (row.see[table.id] ? ' checked' : '') + '> Quyền xem data về bảng “' + esc(table.label) + '”</label>';
+      }).join('');
+      var changeLines = muc.tables.map(function (table) {
+        return '<label class="checkline access-nest"><input type="checkbox" data-role-change="' + roleId + '.' + muc.id + '.' + table.id + '"' + (row.change[table.id] ? ' checked' : '') + '> Quyền sửa data về bảng “' + esc(table.label) + '”</label>';
+      }).join('');
+      return '<details class="access-muc"><summary>' + esc(muc.label) + '</summary>' +
+        '<label class="checkline"><input type="checkbox" data-role-view="' + roleId + '.' + muc.id + '"' + (row.view ? ' checked' : '') + '> Tài khoản có quyền xem mục này</label>' +
+        '<label class="checkline"><input type="checkbox" data-role-export="' + roleId + '.' + muc.id + '"' + (row.export ? ' checked' : '') + '> Quyền in/xuất ra file của bảng data</label>' +
+        '<label class="checkline"><input type="checkbox" data-role-data="' + roleId + '.' + muc.id + '"' + (row.data ? ' checked' : '') + '> Về bảng data</label>' +
+        '<div class="access-nest-box" data-role-data-box="' + roleId + '.' + muc.id + '"' + (row.data ? '' : ' hidden') + '>' + seeLines + '</div>' +
+        '<label class="checkline"><input type="checkbox" data-role-edit="' + roleId + '.' + muc.id + '"' + (row.edit ? ' checked' : '') + '> Về chỉnh sửa</label>' +
+        '<div class="access-nest-box" data-role-edit-box="' + roleId + '.' + muc.id + '"' + (row.edit ? '' : ' hidden') + '>' + changeLines + '</div></details>';
+    }).join('');
+  }
+
+  function roleAccessHtml() {
+    var roles = [{ id: 'commenter', label: 'Commenter' }, { id: 'guest', label: 'Guest' }, { id: 'bsa', label: 'BSA' }];
+    return '<div class="access-book"><h3>Quyền theo nhóm</h3>' +
+      '<p class="help">Bật hoặc tắt theo nhóm Commenter, Guest và BSA. Tắt quyền xem thì mục biến mất trên menu và không mở được từ chỗ khác. Tắt về bảng data thì các bảng của mục đó ẩn. Tắt về chỉnh sửa thì nút sửa của mục đó ẩn. Khung tài khoản, Lưu data và xóa lớp vẫn chỉ Admin. Commenter vẫn đánh dấu chuyên cần kể cả khi tắt sửa Mục C.</p>' +
+      roles.map(function (role) {
+        return '<section class="access-role"><h3>' + esc(role.label) + '</h3>' + roleAccessBox(role.id) + '</section>';
+      }).join('') +
+      '<button type="button" class="btn btn-primary" data-act="save-access">Lưu quyền nhóm</button></div>';
+  }
+
+  function saveRoleAccess() {
+    if (deny(canEdit())) return;
+    var book = { commenter: {}, guest: {}, bsa: {} };
+    ['commenter', 'guest', 'bsa'].forEach(function (role) {
+      ACCESS_BOOK.forEach(function (muc) {
+        function boxOn(attr) {
+          var el = document.querySelector('[' + attr + '="' + role + '.' + muc.id + '"]');
+          return !!(el && el.checked);
+        }
+        var see = {};
+        var change = {};
+        muc.tables.forEach(function (table) {
+          var seeEl = document.querySelector('[data-role-see="' + role + '.' + muc.id + '.' + table.id + '"]');
+          var changeEl = document.querySelector('[data-role-change="' + role + '.' + muc.id + '.' + table.id + '"]');
+          see[table.id] = !!(seeEl && seeEl.checked);
+          change[table.id] = !!(changeEl && changeEl.checked);
+        });
+        book[role][muc.id] = {
+          view: boxOn('data-role-view'),
+          export: boxOn('data-role-export'),
+          data: boxOn('data-role-data'),
+          edit: boxOn('data-role-edit'),
+          see: see,
+          change: change
+        };
+      });
+    });
+    state.settings.roleAccess = book;
+    if (!save()) return;
+    paintAccounts();
+    toast('Đã lưu quyền nhóm.');
+  }
+
+  function saveSessionFet() {
+    if (deny(may('schedule', 'week'))) return;
+    if (!ui.modal) return;
+    var cls = findClass(ui.modal.id);
+    var sel = document.getElementById('session-fet');
+    if (!cls || !sel) return;
+    var key = String(ui.modal.iso || '') + '|' + String(ui.modal.start || '');
+    if (!/^\d{4}-\d{2}-\d{2}\|/.test(key)) return;
+    if (!cls.sessionFets || typeof cls.sessionFets !== 'object' || Array.isArray(cls.sessionFets)) cls.sessionFets = {};
+    var name = String(sel.value || '').trim();
+    if (!name) delete cls.sessionFets[key];
+    else cls.sessionFets[key] = name;
+    var names = L.classFetNames(cls);
+    if (names.length) cls.fet = names.join(', ');
+    save();
+    toast(name ? 'Đã lưu FET buổi.' : 'Buổi dùng FET của lớp.');
+    ui.modal = null;
+    render();
+  }
+
   function paintAccounts() {
     var panel = document.getElementById('account-panel');
     if (!panel) return;
@@ -9902,7 +11005,6 @@
     if (ui.accountForm) {
       var editing = ui.accountForm.mode === 'edit' ? accountById(ui.accountForm.id) : null;
       var role = ui.accountForm.role || (editing ? editing.role : 'commenter');
-      var perms = editing ? accountPerms(editing) : defaultPerms(role);
       form = '<form id="account-form" class="account-form"><h3>' + (editing ? 'Sửa tài khoản' : 'Tạo tài khoản') + '</h3>' +
         '<label class="field"><span>Tên hiển thị</span><input id="acc-name" value="' + esc(editing ? editing.name : '') + '" required></label>' +
         '<label class="field"><span>Username</span><input id="acc-user" value="' + esc(editing ? editing.username : '') + '" required></label>' +
@@ -9910,24 +11012,18 @@
         '<option value="admin"' + (role === 'admin' ? ' selected' : '') + '>Admin (đỏ)</option>' +
         '<option value="commenter"' + (role === 'commenter' ? ' selected' : '') + '>Commenter (vàng)</option>' +
         '<option value="guest"' + (role === 'guest' ? ' selected' : '') + '>Guest (xanh biển)</option>' +
-        '<option value="bsa"' + (role === 'bsa' ? ' selected' : '') + '>BSA (chỉ xem A, F, J, K, L)</option></select></label>' +
-        '<div id="acc-perm-wrap" class="perm-box"' + (role === 'admin' ? ' hidden' : '') + '>' +
-        '<p class="field-label">Quyền bật / tắt</p>' +
-        '<label class="checkline"><input type="checkbox" id="perm-classes"' + (perms.exportClasses ? ' checked' : '') + '> Quyền xuất file trên danh sách lớp</label>' +
-        '<label class="checkline"><input type="checkbox" id="perm-homework"' + (perms.exportHomework ? ' checked' : '') + '> Quyền xuất file trên danh sách chuyên cần</label>' +
-        '<label class="checkline"><input type="checkbox" id="perm-suggest"' + (perms.suggest ? ' checked' : '') + '> Quyền comment, nhắn tin đề xuất ở Mục D</label></div>' +
+        '<option value="bsa"' + (role === 'bsa' ? ' selected' : '') + '>BSA</option></select></label>' +
+        '<p class="help">Quyền xem, xuất và sửa của Commenter, Guest và BSA đặt ở khối Quyền theo nhóm bên dưới, không đặt riêng từng người.</p>' +
         '<label class="field" id="acc-pass-wrap"' + (role === 'guest' ? ' hidden' : '') + '><span>Mật khẩu' + (editing ? ' — gõ mật khẩu mới, để trống nếu giữ mật khẩu đang dùng' : ' — gõ mật khẩu dùng để đăng nhập') + '</span><input id="acc-pass" type="password" autocomplete="off" readonly spellcheck="false"></label>' +
         '<div class="btn-row"><button type="submit" class="btn btn-primary">Lưu tài khoản</button><button type="button" class="btn" data-act="cancel-account">Hủy</button></div></form>';
     }
-    panel.innerHTML = '<h3>Quản lý tài khoản</h3><p class="help">Admin sửa tài khoản của mình, thêm, xóa và phân bậc tài khoản khác. Với Commenter, Guest và BSA, bật hoặc tắt từng quyền. Các việc không được bật (sửa lớp, học viên, tài khoản, đăng thông báo, đổi buổi) chỉ Admin làm được. Commenter vẫn đánh dấu chuyên cần. Chọn Guest thì không nhập mật khẩu. BSA chỉ xem, cần mật khẩu, và chỉ mở mục A, F, J, K, L.</p>' +
-      rows + (ui.accountForm ? '' : '<button type="button" class="btn btn-primary" data-act="new-account">+ Tạo tài khoản</button>') + form;
+    panel.innerHTML = '<h3>Quản lý tài khoản</h3><p class="help">Admin sửa tài khoản của mình, thêm, xóa và phân bậc. Quyền của các nhóm ngoài Admin bật tắt theo mục. Commenter vẫn đánh dấu chuyên cần. Guest không nhập mật khẩu. Khung tài khoản này chỉ Admin mở.</p>' +
+      rows + (ui.accountForm ? '' : '<button type="button" class="btn btn-primary" data-act="new-account">+ Tạo tài khoản</button>') + form + roleAccessHtml();
   }
 
   function permBits(acc) {
-    var perms = accountPerms(acc);
-    return (perms.exportClasses ? 'Xuất lớp: bật' : 'Xuất lớp: tắt') + ' · ' +
-      (perms.exportHomework ? 'Xuất chuyên cần: bật' : 'Xuất chuyên cần: tắt') + ' · ' +
-      (perms.suggest ? 'Đề xuất: bật' : 'Đề xuất: tắt');
+    if (!acc || acc.role === 'admin') return 'Đầy đủ quyền';
+    return 'Quyền theo nhóm ' + roleLabel(acc.role);
   }
 
   function saveAccountForm(event) {
@@ -9953,13 +11049,7 @@
     else if (typed) nextPassword = password;
     if (role !== 'guest' && !nextPassword) { toast('Admin, Commenter và BSA cần mật khẩu.'); return; }
     var perms = null;
-    if (role !== 'admin') {
-      perms = {
-        exportClasses: !!(document.getElementById('perm-classes') && document.getElementById('perm-classes').checked),
-        exportHomework: !!(document.getElementById('perm-homework') && document.getElementById('perm-homework').checked),
-        suggest: !!(document.getElementById('perm-suggest') && document.getElementById('perm-suggest').checked)
-      };
-    }
+    if (role !== 'admin') perms = editing && editing.perms ? editing.perms : defaultPerms(role);
     var wasSelf = !!(editing && ui.user && ui.user.username === editing.username);
     if (editing) {
       editing.name = name;
@@ -10020,6 +11110,18 @@
     var btn = e.target.closest('[data-act]');
     if (!btn) return;
     var act = btn.getAttribute('data-act');
+    if (act === 'mini-toggle') {
+      var miniId = btn.getAttribute('data-mini') || '';
+      var panel = null;
+      var panels = document.querySelectorAll('[data-mini-panel]');
+      for (var miniIndex = 0; miniIndex < panels.length; miniIndex++) {
+        if (panels[miniIndex].getAttribute('data-mini-panel') === miniId) { panel = panels[miniIndex]; break; }
+      }
+      if (!panel) return;
+      var miniOpen = panel.classList.toggle('is-open');
+      btn.textContent = miniOpen ? 'Thu gọn' : 'Mở rộng';
+      return;
+    }
     var adminOnly = {
       'open-add-class': 1, 'open-add-student': 1, 'open-import': 1, 'download-template': 1,
       'run-import': 1, 'edit-student': 1, 'edit-detail': 1, 'save-detail': 1, 'add-note': 1, 'remove-note': 1,
@@ -10040,7 +11142,10 @@
       'detail-care': 1, 'detail-remark': 1, 'detail-remark-pick': 1,
       'dup-transfer': 1, 'dup-skip': 1,
       'book-fold': 1, 'book-set': 1, 'book-message': 1, 'copy-report': 1, 'transfer-report-yes': 1,
-      'past-book-open': 1, 'past-book-add': 1, 'past-book-remove': 1, 'past-book-save': 1, 'past-book-standard': 1, 'past-book-cancel': 1
+      'order-menu': 1, 'order-menu-close': 1, 'order-hold-open': 1, 'order-hold-confirm': 1,
+      'order-skip': 1, 'order-none': 1, 'order-clear': 1,
+      'past-book-open': 1, 'past-book-add': 1, 'past-book-remove': 1, 'past-book-save': 1, 'past-book-standard': 1, 'past-book-cancel': 1,
+      'book-gap-edit': 1, 'book-gap-step': 1, 'book-gap-save': 1
     };
     var studentActs = {
       'bulk-transfer': 1, 'confirm-transfer': 1, 'transfer-pick': 1, 'transfer-date-custom': 1,
@@ -10051,21 +11156,49 @@
       'exam-create': 1, 'exam-next': 1, 'exam-back': 1, 'exam-cancel': 1, 'exam-commit': 1,
       'exam-extra-pick': 1, 'exam-day': 1, 'exam-cal': 1, 'exam-edit': 1, 'exam-all': 1, 'exam-focus': 1
     };
-    if (adminOnly[act] && deny(canEdit())) return;
-    if (studentActs[act] && deny(canEdit())) return;
-    if (classActs[act] && deny(canEdit())) return;
-    if (examActs[act] && deny(canEdit())) return;
+    var tableAct = {
+      'open-add-class': ['classes', 'roster'], 'class-multi': ['classes', 'roster'],
+      'class-bulk-apply': ['classes', 'roster'], 'class-bulk-clear': ['classes', 'roster'], 'edit-class': ['classes', 'roster'],
+      'open-add-student': ['classes', 'students'], 'open-import': ['classes', 'students'], 'run-import': ['classes', 'students'],
+      'edit-student': ['classes', 'students'], 'edit-detail': ['classes', 'students'], 'save-detail': ['classes', 'students'],
+      'add-note': ['classes', 'students'], 'remove-note': ['classes', 'students'],
+      'open-soa': ['schedule', 'soa'], 'soa-drop': ['schedule', 'soa'], 'soa-day': ['schedule', 'soa'],
+      'soa-month': ['schedule', 'soa'], 'soa-confirm': ['schedule', 'soa'], 'soa-save': ['schedule', 'soa'], 'soa-back': ['schedule', 'soa'],
+      'schedule-pick': ['schedule', 'week'], 'move-session': ['schedule', 'week'], 'save-move': ['schedule', 'week'], 'save-session-fet': ['schedule', 'week'],
+      'book-set': ['curriculum', 'classbook'], 'book-fold': ['curriculum', 'classbook'], 'book-message': ['curriculum', 'classbook'],
+      'order-menu': ['curriculum', 'classbook'], 'order-hold-open': ['curriculum', 'classbook'], 'order-hold-confirm': ['curriculum', 'classbook'],
+      'order-skip': ['curriculum', 'classbook'], 'order-none': ['curriculum', 'classbook'], 'order-clear': ['curriculum', 'classbook'],
+      'past-book-open': ['curriculum', 'classbook'], 'past-book-add': ['curriculum', 'classbook'], 'past-book-remove': ['curriculum', 'classbook'],
+      'past-book-save': ['curriculum', 'classbook'], 'past-book-standard': ['curriculum', 'classbook'], 'past-book-cancel': ['curriculum', 'classbook'],
+      'pay-note-save': ['curriculum', 'sales'],
+      'exam-create': ['exam', 'rounds'], 'exam-edit': ['exam', 'rounds'], 'exam-commit': ['exam', 'rounds'],
+      'exam-next': ['exam', 'rounds'], 'exam-back': ['exam', 'rounds'], 'exam-cancel': ['exam', 'rounds'],
+      'exam-day': ['exam', 'rounds'], 'exam-cal': ['exam', 'rounds'], 'exam-extra-pick': ['exam', 'rounds'],
+      'exam-all': ['exam', 'rounds'], 'exam-focus': ['exam', 'rounds'],
+      'people-add': ['personnel', 'people'], 'people-edit': ['personnel', 'people'], 'people-save': ['personnel', 'people'],
+      'care-save': ['care', 'board'],
+      'remark-confirm': ['remarks', 'slips'], 'remark-edit': ['remarks', 'slips'], 'remark-done': ['remarks', 'slips'],
+      'remark-pick': ['remarks', 'slips'], 'remark-save': ['remarks', 'slips'], 'remark-assign': ['remarks', 'slips'], 'remark-select-all': ['remarks', 'slips'],
+      'remark-revise': ['remarks', 'slips'], 'remark-style': ['remarks', 'slips'], 'remark-revise-close': ['remarks', 'slips'],
+      'drop-image': ['feed', 'posts']
+    };
+    if (act === 'edit-staff' || act === 'save-staff') {
+      if (deny(may('staff', 'teaching') || may('staff', 'soa'))) return;
+    } else if (tableAct[act]) {
+      if (deny(may(tableAct[act][0], tableAct[act][1]))) return;
+    } else if ((adminOnly[act] || studentActs[act] || classActs[act] || examActs[act]) && deny(canEdit())) return;
     if ((act === 'hw-cell' || act === 'hw-set') && deny(canMark())) return;
-    if (act === 'export-schedule' && deny(canExportClasses())) return;
-    if (act === 'export-classes' && deny(canExportClasses())) return;
-    if (act === 'print-students' && deny(canExportClasses())) return;
-    if (act === 'export-homework' && deny(canExportHomework())) return;
-    if (act === 'export-care' && deny(canExportClasses())) return;
-    if (act === 'export-remarks' && deny(canExportClasses())) return;
+    if (act === 'export-schedule' && deny(canExportScreen('schedule'))) return;
+    if (act === 'export-classes' && deny(canExportScreen('classes'))) return;
+    if (act === 'print-students' && deny(canExportScreen('classes'))) return;
+    if (act === 'export-homework' && deny(canExportScreen('homework'))) return;
+    if (act === 'export-care' && deny(canExportScreen('care'))) return;
+    if (act === 'export-remarks' && deny(canExportScreen('remarks'))) return;
+    if (act === 'export-curriculum' && deny(canExportScreen('curriculum'))) return;
     if ((act === 'suggest-open' || act === 'suggest-send') && deny(canSuggest())) return;
-    if (act === 'schedule-pick' && deny(canEdit())) return;
-    if ((act === 'move-session' || act === 'save-move') && deny(canEdit())) return;
-    if (act === 'save-session-fet' && deny(canEdit())) return;
+    if (act === 'schedule-pick' && deny(may('schedule', 'week'))) return;
+    if ((act === 'move-session' || act === 'save-move') && deny(may('schedule', 'week'))) return;
+    if (act === 'save-session-fet' && deny(may('schedule', 'week'))) return;
     if (act === 'open-clock') { document.getElementById('clockbox').classList.remove('hidden'); paintClock(); return; }
     if (act === 'close-clock') { document.getElementById('clockbox').classList.add('hidden'); return; }
     if (act === 'open-settings') { openSettings(); return; }
@@ -10375,7 +11508,6 @@
       return;
     }
     if (act === 'remark-pick') {
-      if (deny(canEdit())) return;
       if (!ui.remarkEditor) return;
       ui.remarkEditor.text = composerMarkup();
       ui.remarkEditor.tag = btn.getAttribute('data-tag') || 'uncategorized';
@@ -10384,7 +11516,6 @@
     }
     if (act === 'remark-save') { saveRemarkCard(btn); return; }
     if (act === 'remark-select-all') {
-      if (deny(canEdit())) return;
       var clsAll = findClass(ui.remarkClassId);
       var keyAll = ui.remarkSession || '';
       if (!clsAll || !keyAll) { toast('Chọn buổi học.'); return; }
@@ -10401,7 +11532,6 @@
       return;
     }
     if (act === 'remark-assign') {
-      if (deny(canEdit())) return;
       var clsAssign = findClass(ui.remarkClassId);
       var keyAssign = ui.remarkSession || '';
       if (!clsAssign || !keyAssign) { toast('Chọn buổi học.'); return; }
@@ -10451,7 +11581,7 @@
     if (act === 'nav') {
       var nextScreen = btn.getAttribute('data-screen');
       if (!screenAllowed(nextScreen)) {
-        toast('Tài khoản BSA chỉ mở mục A, F, J, K và L.');
+        toast('Nhóm tài khoản này không mở mục này.');
         return;
       }
       ui.screen = nextScreen;
@@ -10465,6 +11595,7 @@
         ui.curriculumLevel = '';
         ui.bookPick = {};
         ui.bookFold = '';
+        ui.bookMenu = '';
         closePastBooks();
       }
       if (ui.screen === 'archive') {
@@ -10509,7 +11640,54 @@
       render();
       return;
     }
-    if (act === 'open-soa') { ui.formError = ''; ui.modal = { type: 'add-soa' }; render(); return; }
+    if (act === 'open-soa') {
+      ui.formError = '';
+      ui.soaDraft = { fet: '', type: '', month: L.monthKey(new Date()), days: {}, phase: 'pick', rows: [] };
+      ui.modal = { type: 'add-soa' };
+      render();
+      return;
+    }
+    if (act === 'soa-day') {
+      var soaDraft = ensureSoaDraft();
+      var soaIso = btn.getAttribute('data-iso') || '';
+      if (!soaDraft.days) soaDraft.days = {};
+      if (soaDraft.days[soaIso]) delete soaDraft.days[soaIso];
+      else soaDraft.days[soaIso] = true;
+      btn.classList.toggle('is-exam');
+      return;
+    }
+    if (act === 'soa-month') {
+      var soaMove = ensureSoaDraft();
+      soaMove.month = btn.getAttribute('data-month') || soaMove.month;
+      soaMove.phase = 'pick';
+      render();
+      return;
+    }
+    if (act === 'soa-confirm') {
+      var soaPick = ensureSoaDraft();
+      var soaFormEl = document.getElementById('soa-form');
+      var soaData = soaFormEl ? new FormData(soaFormEl) : null;
+      soaPick.fet = soaData ? String(soaData.get('fet') || '').trim() : '';
+      soaPick.type = soaData ? String(soaData.get('soaType') || '') : '';
+      if (!soaPick.fet) { showFormError('Chọn giáo viên FET.'); return; }
+      if (SOA_TYPES.indexOf(soaPick.type) < 0) { showFormError('Chọn loại giờ Interview, event hoặc Lớp EB.'); return; }
+      var soaDays = Object.keys(soaPick.days || {}).filter(function (iso) { return soaPick.days[iso]; }).sort();
+      if (!soaDays.length) { showFormError('Chọn ít nhất một ngày.'); return; }
+      soaPick.rows = soaDays.map(function (iso) { return { date: iso, start: '16:30', end: '17:30' }; });
+      soaPick.phase = 'hours';
+      ui.formError = '';
+      render();
+      return;
+    }
+    if (act === 'soa-back') {
+      ensureSoaDraft().phase = 'pick';
+      ui.formError = '';
+      render();
+      return;
+    }
+    if (act === 'soa-save') { saveSoaHours(); return; }
+    if (act === 'pay-note-save') { applyPayNote(btn.getAttribute('data-id')); return; }
+    if (act === 'save-access') { saveRoleAccess(); return; }
     if (act === 'soa-drop') {
       var soaId = btn.getAttribute('data-id');
       state.soaSlots = (state.soaSlots || []).filter(function (slot) { return slot.id !== soaId; });
@@ -10610,7 +11788,7 @@
     }
     if (act === 'open-add-class') { ui.formError = ''; ui.modal = { type: 'add-class' }; render(); return; }
     if (act === 'edit-class') { ui.formError = ''; ui.modal = { type: 'edit-class' }; render(); return; }
-    if (act === 'close-modal') { ui.modal = null; ui.formError = ''; ui.importDraft = null; render(); releasePending(); return; }
+    if (act === 'close-modal') { ui.modal = null; ui.formError = ''; ui.importDraft = null; ui.bookGapDraft = null; ui.soaDraft = null; render(); releasePending(); return; }
     if (act === 'open-add-student') { ui.formError = ''; ui.modal = { type: 'add-student' }; render(); return; }
     if (act === 'open-import') { ui.formError = ''; ui.importDraft = null; ui.modal = { type: 'import-students' }; render(); return; }
     if (act === 'open-hw-import') {
@@ -10710,6 +11888,7 @@
       ui.curriculumLevel = '';
       ui.bookPick = {};
       ui.bookFold = '';
+      ui.bookMenu = '';
       closePastBooks();
       ui.screen = 'curriculum';
       ui.modal = null;
@@ -10723,6 +11902,7 @@
       ui.curriculumLevel = '';
       ui.bookPick = {};
       ui.bookFold = '';
+      ui.bookMenu = '';
       closePastBooks();
       ui.screen = 'curriculum';
       render();
@@ -10756,6 +11936,7 @@
     if (act === 'export-homework') { exportHomework(btn.getAttribute('data-kind')); return; }
     if (act === 'export-care') { exportCare(btn.getAttribute('data-kind')); return; }
     if (act === 'export-remarks') { exportRemarks(btn.getAttribute('data-kind')); return; }
+    if (act === 'export-curriculum') { exportCurriculum(btn.getAttribute('data-kind')); return; }
     if (act === 'new-account') { ui.accountForm = { mode: 'new', role: 'commenter' }; paintAccounts(); return; }
     if (act === 'edit-account') {
       var acc = accountById(btn.getAttribute('data-id'));
@@ -10812,6 +11993,103 @@
       return;
     }
     if (act === 'book-message') { openBookMessage(); return; }
+    if (act === 'order-menu') {
+      ui.bookMenu = btn.getAttribute('data-id') || '';
+      render();
+      return;
+    }
+    if (act === 'order-menu-close') {
+      ui.bookMenu = '';
+      render();
+      return;
+    }
+    if (act === 'order-hold-open') {
+      var holdOpenId = btn.getAttribute('data-id');
+      var holdOpenFound = findStudent(holdOpenId);
+      var holdOpenCls = findClass(ui.curriculumId);
+      var holdOpenLevel = holdOpenCls ? curriculumLevelOf(holdOpenCls) : null;
+      var holdOpenRec = holdOpenFound && holdOpenLevel ? L.bookOf(holdOpenFound.stu, holdOpenLevel) : {};
+      var holdOpen = holdOpenRec.orderHold && (holdOpenRec.orderHold.mode === 'temp' || holdOpenRec.orderHold.mode === 'plus') ? holdOpenRec.orderHold : null;
+      ui.bookMenu = '';
+      ui.formError = '';
+      ui.modal = {
+        type: 'order-hold',
+        studentId: holdOpenId,
+        kind: holdOpen && holdOpen.mode === 'plus' ? 'plus' : 'temp',
+        targetId: holdOpen ? holdOpen.targetId : '',
+        reason: holdOpen && holdOpen.mode === 'temp' ? holdOpen.reason : ''
+      };
+      render();
+      return;
+    }
+    if (act === 'order-hold-confirm') {
+      if (!ui.modal || ui.modal.type !== 'order-hold') return;
+      var kindInput = document.querySelector('input[name="order-kind"]:checked');
+      var holdKind = kindInput && kindInput.value === 'plus' ? 'plus' : 'temp';
+      var targetInput = document.querySelector('input[name="order-target"]:checked');
+      var pickedId = targetInput ? targetInput.value : '';
+      ui.modal.kind = holdKind;
+      ui.modal.targetId = pickedId;
+      if (holdKind === 'plus') {
+        if (!pickedId) {
+          ui.formError = 'Chọn một học viên.';
+          render();
+          return;
+        }
+      } else {
+        var reasonInput = document.querySelector('input[name="order-reason"]:checked');
+        var pickedReason = reasonInput ? reasonInput.value : '';
+        ui.modal.reason = pickedReason;
+        if (!pickedId || !orderReasonLabel(pickedReason)) {
+          ui.formError = 'Chọn một học viên và một lý do.';
+          render();
+          return;
+        }
+      }
+      var holdCls = findClass(ui.curriculumId);
+      var holdName = '';
+      if (holdCls) {
+        (holdCls.students || []).forEach(function (stu) {
+          if (stu && stu.id === pickedId) holdName = String(stu.name || '').trim();
+        });
+      }
+      var holdStudent = ui.modal.studentId;
+      var nextHold = holdKind === 'plus'
+        ? { mode: 'plus', targetId: pickedId, targetName: holdName }
+        : { mode: 'temp', targetId: pickedId, targetName: holdName, reason: ui.modal.reason };
+      ui.modal = null;
+      ui.formError = '';
+      ui.bookMenu = '';
+      applyCurriculumPatch(holdStudent, { orderHold: nextHold }, true);
+      return;
+    }
+    if (act === 'order-skip') {
+      ui.bookMenu = '';
+      ui.modal = null;
+      ui.formError = '';
+      applyCurriculumPatch(btn.getAttribute('data-id'), { orderHold: { mode: 'skip' } }, true);
+      return;
+    }
+    if (act === 'order-none') {
+      ui.bookMenu = '';
+      ui.formError = '';
+      ui.modal = {
+        type: 'confirm',
+        text: 'Nếu lựa chọn, các note trước đó sẽ bị xóa và không thể làm lại.',
+        yes: 'order-clear',
+        id: btn.getAttribute('data-id')
+      };
+      render();
+      return;
+    }
+    if (act === 'order-clear') {
+      var clearId = btn.getAttribute('data-id');
+      ui.modal = null;
+      ui.formError = '';
+      ui.bookMenu = '';
+      applyCurriculumPatch(clearId, { orderHold: null }, true);
+      return;
+    }
     if (act === 'past-book-open') {
       var pastCls = findClass(ui.curriculumId);
       var pastLevel = pastCls ? curriculumLevelOf(pastCls) : null;
@@ -10844,6 +12122,77 @@
     if (act === 'past-book-cancel') { closePastBooks(); render(); return; }
     if (act === 'curriculum-cm') { ui.curriculumCmOpen = !ui.curriculumCmOpen; render(); return; }
     if (act === 'curriculum-pending') { ui.curriculumPendingOpen = !ui.curriculumPendingOpen; render(); return; }
+    if (act === 'book-debt-open') {
+      ui.formError = '';
+      ui.modal = { type: 'book-debt' };
+      render();
+      return;
+    }
+    if (act === 'book-debt-class') {
+      var debtClass = findClass(btn.getAttribute('data-id'));
+      if (!debtClass) { toast('Không thấy lớp.'); return; }
+      ui.modal = null;
+      ui.curriculumId = debtClass.id;
+      ui.curriculumLevel = '';
+      ui.bookPick = {};
+      ui.bookFold = '';
+      ui.bookMenu = '';
+      closePastBooks();
+      ui.screen = 'curriculum';
+      render();
+      return;
+    }
+    if (act === 'book-gap-details') {
+      ui.formError = '';
+      ui.modal = { type: 'book-gap-details' };
+      render();
+      return;
+    }
+    if (act === 'book-gap-edit') {
+      if (!canEdit()) return;
+      var savedGap = L.cleanBookGap(state.settings.bookGap);
+      var draft = {};
+      L.stockCatalog().forEach(function (book) { draft[book.name] = savedGap[book.name] || 0; });
+      Object.keys(savedGap).forEach(function (name) {
+        if (draft[name] == null) draft[name] = savedGap[name];
+      });
+      ui.bookGapDraft = draft;
+      ui.formError = '';
+      ui.modal = { type: 'book-gap-edit' };
+      render();
+      return;
+    }
+    if (act === 'book-gap-step') {
+      if (!canEdit() || !ui.bookGapDraft || !ui.modal || ui.modal.type !== 'book-gap-edit') return;
+      var gapName = btn.getAttribute('data-name') || '';
+      if (!gapName) return;
+      var gapInput = gapQtyInput(gapName);
+      var typedQty = gapInput ? gapQtyFromText(gapInput.value) : null;
+      var nextQty = (typedQty == null ? Math.round(Number(ui.bookGapDraft[gapName]) || 0) : typedQty) + (btn.getAttribute('data-dir') === '-1' ? -1 : 1);
+      if (nextQty > 999) nextQty = 999;
+      if (nextQty < -999) nextQty = -999;
+      ui.bookGapDraft[gapName] = nextQty;
+      if (!gapInput) { render(); return; }
+      gapInput.value = String(nextQty);
+      gapInput.classList.toggle('gap-short', nextQty < 0);
+      return;
+    }
+    if (act === 'book-gap-save') {
+      if (!canEdit() || !ui.modal || ui.modal.type !== 'book-gap-edit') return;
+      document.querySelectorAll('[data-gap-qty]').forEach(function (input) {
+        var typedName = input.getAttribute('data-gap-qty') || '';
+        if (!typedName || !ui.bookGapDraft) return;
+        var typedNow = gapQtyFromText(input.value);
+        ui.bookGapDraft[typedName] = typedNow == null ? 0 : typedNow;
+      });
+      state.settings.bookGap = L.cleanBookGap(ui.bookGapDraft || {});
+      ui.bookGapDraft = null;
+      ui.modal = null;
+      save();
+      render();
+      toast('Đã lưu lệch giáo trình.');
+      return;
+    }
     if (act === 'bulk-expire') {
       if (!selectedIds().length) return;
       ui.formError = '';
@@ -11175,6 +12524,16 @@
 
   document.addEventListener('change', function (e) {
     var t = e.target;
+    if (t.matches && t.matches('[data-gap-qty]')) {
+      if (!canEdit() || !ui.bookGapDraft) return;
+      var gapField = t.getAttribute('data-gap-qty') || '';
+      var gapTyped = gapQtyFromText(t.value);
+      var gapShown = gapTyped == null ? Math.round(Number(ui.bookGapDraft[gapField]) || 0) : gapTyped;
+      if (gapField) ui.bookGapDraft[gapField] = gapShown;
+      t.value = String(gapShown);
+      t.classList.toggle('gap-short', gapShown < 0);
+      return;
+    }
     if (t.id === 'exam-type' || t.id === 'exam-quarter') {
       readExamWizardDom();
       if (ui.examWizard) ui.formError = '';
@@ -11309,11 +12668,19 @@
     if (t.matches('[data-day-toggle]')) {
       var row = t.closest('[data-day]');
       var inputs = row.querySelectorAll('input[type="time"]');
+      var fetPick = row.querySelector('[data-fet]');
       inputs.forEach(function (input) { input.disabled = !t.checked; });
+      if (fetPick) fetPick.disabled = !t.checked;
       if (t.checked) {
         if (!inputs[0].value) inputs[0].value = '17:30';
         if (!inputs[1].value) inputs[1].value = '19:00';
       }
+    }
+    if (t.matches('[data-role-data], [data-role-edit]')) {
+      var roleKind = t.hasAttribute('data-role-data') ? 'data' : 'edit';
+      var roleKeyName = t.getAttribute(roleKind === 'data' ? 'data-role-data' : 'data-role-edit');
+      var roleBox = document.querySelector('[data-role-' + roleKind + '-box="' + roleKeyName + '"]');
+      if (roleBox) roleBox.hidden = !t.checked;
     }
     if (t.id === 'f-track') refillGrades();
     if (t.id === 'f-grade') onGradePick();
@@ -11407,6 +12774,7 @@
     if (t.id === 'curriculum-level') {
       ui.curriculumLevel = t.value;
       ui.bookFold = '';
+      ui.bookMenu = '';
       closePastBooks();
       render();
       return;
@@ -11424,6 +12792,23 @@
       var pickId = t.getAttribute('data-book-pick');
       if (t.checked) ui.bookPick[pickId] = true;
       else delete ui.bookPick[pickId];
+      return;
+    }
+    if (t.matches('[data-book-col]')) {
+      var colKey = t.getAttribute('data-book-col');
+      if (!ui.bookCols) ui.bookCols = {};
+      if (t.checked) delete ui.bookCols[colKey];
+      else ui.bookCols[colKey] = false;
+      return;
+    }
+    if (t.name === 'order-kind' && ui.modal && ui.modal.type === 'order-hold') {
+      var kindTarget = document.querySelector('input[name="order-target"]:checked');
+      var kindReason = document.querySelector('input[name="order-reason"]:checked');
+      ui.modal.kind = t.value === 'plus' ? 'plus' : 'temp';
+      ui.modal.targetId = kindTarget ? kindTarget.value : '';
+      if (kindReason) ui.modal.reason = kindReason.value;
+      ui.formError = '';
+      render();
       return;
     }
     if (t.id === 'd-pec-self') {
@@ -11452,6 +12837,10 @@
     }
     if (t.matches('[data-pec-pass]')) {
       applyCurriculumPatch(t.getAttribute('data-id'), { pecPass: t.value }, false);
+      return;
+    }
+    if (t.matches('[data-pec-on]')) {
+      applyCurriculumPatch(t.getAttribute('data-id'), { pecOn: !!t.checked }, true);
       return;
     }
     if (t.matches('[data-remark-pick]')) {
@@ -11521,6 +12910,15 @@
   });
 
   document.addEventListener('input', function (e) {
+    if (e.target && e.target.matches && e.target.matches('[data-gap-qty]')) {
+      if (!canEdit() || !ui.bookGapDraft) return;
+      var liveName = e.target.getAttribute('data-gap-qty') || '';
+      var liveQty = gapQtyFromText(e.target.value);
+      if (!liveName || liveQty == null) return;
+      ui.bookGapDraft[liveName] = liveQty;
+      e.target.classList.toggle('gap-short', liveQty < 0);
+      return;
+    }
     if (e.target.id === 'rejoin-q') {
       paintRejoin(e.target.value);
       return;
@@ -11668,7 +13066,7 @@
     if (e.target.id === 'account-form') { saveAccountForm(e); return; }
     if (e.target.id === 'post-form') {
       e.preventDefault();
-      if (deny(canEdit())) return;
+      if (deny(may('feed', 'posts'))) return;
       var text = document.getElementById('post-text').value.trim();
       var images = (ui.postImages || []).slice(0, 4);
       if (!text && !images.length) { toast('Nhập nội dung hoặc chọn ảnh.'); return; }
@@ -11689,7 +13087,7 @@
       return;
     }
     if (e.target.id === 'class-form') { e.preventDefault(); saveClass(e.target); }
-    if (e.target.id === 'soa-form') { e.preventDefault(); saveSoa(e.target); }
+    if (e.target.id === 'soa-form') { e.preventDefault(); return; }
     if (e.target.id === 'student-form') { e.preventDefault(); saveStudent(e.target); }
   });
 
@@ -11902,7 +13300,8 @@
     }
     if (!document.getElementById('settingsbox').classList.contains('hidden')) { closeSettings(); return; }
     if (ui.remarkEditor) { ui.remarkEditor = null; render(); return; }
-    if (ui.modal) { ui.modal = null; ui.formError = ''; ui.importDraft = null; render(); releasePending(); return; }
+    if (ui.modal) { ui.modal = null; ui.formError = ''; ui.importDraft = null; ui.bookGapDraft = null; ui.soaDraft = null; render(); releasePending(); return; }
+    if (ui.bookMenu) { ui.bookMenu = ''; render(); return; }
     if (ui.detailId) { ui.detailId = null; ui.detailEdit = false; render(); releasePending(); }
   });
 
@@ -12036,10 +13435,14 @@
     else if (w / Math.max(h, 1) > 1.9) frame = 'wide';
     if (orient === 'landscape' && h < 500) frame = 'short';
     var root = document.documentElement;
+    var layout = 'desk';
+    if (frame === 'narrow' || frame === 'phone' || frame === 'tablet') layout = 'mini';
+    if (frame === 'short' && w < 1100) layout = 'mini';
     root.setAttribute('data-orient', orient);
     root.setAttribute('data-frame', frame);
     root.setAttribute('data-ratio', (w / Math.max(h, 1)).toFixed(2));
-    return { w: w, h: h, orient: orient, frame: frame };
+    root.setAttribute('data-layout', layout);
+    return { w: w, h: h, orient: orient, frame: frame, layout: layout };
   }
 
   function paintLoaderRatio() {

@@ -305,7 +305,10 @@
 
   function cloneSlots(slots) {
     return (slots || []).map(function (slot) {
-      return { dow: Number(slot.dow), start: String(slot.start || ''), end: String(slot.end || '') };
+      var next = { dow: Number(slot.dow), start: String(slot.start || ''), end: String(slot.end || '') };
+      var fet = String(slot && slot.fet || '').trim();
+      if (fet) next.fet = fet;
+      return next;
     }).filter(function (slot) {
       return !isNaN(slot.dow) && slot.start && slot.end;
     });
@@ -966,7 +969,9 @@
       bookStatus: norm.bookStatus,
       bookStatusAt: norm.bookStatusAt || '',
       books: (norm.books || []).map(function (item) {
-        return { status: item.status, statusAt: item.statusAt || '' };
+        var slot = { status: item.status, statusAt: item.statusAt || '' };
+        if (item && item.payNote) slot.payNote = item.payNote;
+        return slot;
       }),
       pecMode: norm.pecMode || '',
       pecUser: norm.pecUser || '',
@@ -1100,6 +1105,19 @@
   }
 
   function sessionFetOf(cls, iso, start) {
+    var text = String(iso || '').slice(0, 10);
+    if (cls && /^\d{4}-\d{2}-\d{2}$/.test(text)) {
+      var day = parseDateInput(text);
+      if (day) {
+        var slots = slotsOn(cls, day);
+        var want = String(start || '');
+        for (var i = 0; i < (slots || []).length; i++) {
+          if (String(slots[i] && slots[i].start || '') !== want) continue;
+          var named = String(slots[i].fet || '').trim();
+          if (named) return named;
+        }
+      }
+    }
     var book = cls && cls.sessionFets;
     var key = String(iso || '') + '|' + String(start || '');
     if (book && typeof book === 'object' && !Array.isArray(book) && book[key]) return String(book[key]);
@@ -1119,6 +1137,11 @@
     }
     if (!cls) return out;
     add(cls.fet);
+    function addSlots(list) {
+      (list || []).forEach(function (slot) { add(slot && slot.fet); });
+    }
+    addSlots(cls.schedule);
+    (cls.scheduleRevisions || []).forEach(function (rev) { addSlots(rev && rev.slots); });
     var book = cls.sessionFets || {};
     Object.keys(book).forEach(function (key) { add(book[key]); });
     return out;
@@ -1657,16 +1680,44 @@
     return 'not-bought';
   }
 
+  var ORDER_REASONS = [
+    { id: 'other-branch', label: 'học viên data ở CN khác' },
+    { id: 'money', label: 'Thừa/thiếu tiền trong đơn' },
+    { id: 'no-code', label: 'Không có mã HV' }
+  ];
+
+  function orderReasonOk(id) {
+    for (var i = 0; i < ORDER_REASONS.length; i++) if (ORDER_REASONS[i].id === id) return true;
+    return false;
+  }
+
+  function cleanOrderHold(hold) {
+    if (!hold || typeof hold !== 'object' || Array.isArray(hold)) return null;
+    if (hold.mode === 'skip') return { mode: 'skip' };
+    if (hold.mode !== 'temp' && hold.mode !== 'plus') return null;
+    var targetId = String(hold.targetId || '').trim();
+    var name = String(hold.targetName || '').replace(/\s+/g, ' ').trim();
+    if (!targetId && !name) return null;
+    var out = { mode: hold.mode };
+    if (targetId) out.targetId = targetId;
+    if (name) out.targetName = name.slice(0, 80);
+    if (hold.mode === 'temp' && orderReasonOk(hold.reason)) out.reason = hold.reason;
+    return out;
+  }
+
   function normalizeBook(bag) {
     var self = !!(bag && bag.pecMode === 'self');
     var books = [];
     if (bag && Array.isArray(bag.books)) {
       bag.books.forEach(function (item, index) {
         if (index > 5 || !item) return;
-        books.push({
+        var payNote = String(item.payNote || '').replace(/\s+/g, ' ').trim();
+        var slot = {
           status: cleanBookStatus(item.status || item.bookStatus),
           statusAt: item.statusAt ? String(item.statusAt) : ''
-        });
+        };
+        if (payNote) slot.payNote = payNote.slice(0, 160);
+        books.push(slot);
       });
     }
     if (!books.length) {
@@ -1676,7 +1727,7 @@
       });
     }
     while (books.length < 2) books.push({ status: 'not-bought', statusAt: '' });
-    return {
+    var normalized = {
       bookStatus: books[0].status,
       bookStatusAt: books[0].statusAt,
       books: books.slice(0, 6),
@@ -1684,6 +1735,10 @@
       pecUser: self ? '' : String((bag && bag.pecUser) || ''),
       pecPass: self ? '' : String((bag && bag.pecPass) || '')
     };
+    if (bag && bag.pecOn === true) normalized.pecOn = true;
+    var orderHold = cleanOrderHold(bag && bag.orderHold);
+    if (orderHold) normalized.orderHold = orderHold;
+    return normalized;
   }
 
   function bookOf(stu, level) {
@@ -1693,6 +1748,216 @@
       bag = { bookStatus: stu.bookStatus, pecMode: stu.pecMode, pecUser: stu.pecUser, pecPass: stu.pecPass };
     }
     return normalizeBook(bag || {});
+  }
+
+  function foldPerson(value) {
+    var text = String(value || '').normalize('NFC').toLowerCase().replace(/đ/g, 'd');
+    text = text.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    return text.replace(/[^a-z0-9]+/g, ' ').replace(/\s+/g, ' ').trim();
+  }
+
+  function personMatch(list, query) {
+    var q = foldPerson(query);
+    if (!q || q.length < 4) return null;
+    var hits = [];
+    (list || []).forEach(function (stu) {
+      if (!stu || !stu.id || !stu.name) return;
+      var name = foldPerson(stu.name);
+      if (!name) return;
+      if (name === q || name.slice(-(q.length + 1)) === ' ' + q) hits.push(stu);
+    });
+    return hits.length === 1 ? hits[0] : null;
+  }
+
+  function personInText(list, text, exceptId) {
+    var hay = foldPerson(text);
+    if (!hay) return null;
+    var pad = ' ' + hay + ' ';
+    var hits = [];
+    (list || []).forEach(function (stu) {
+      if (!stu || !stu.id || stu.id === exceptId || !stu.name) return;
+      var name = foldPerson(stu.name);
+      if (name.length < 4) return;
+      if (pad.indexOf(' ' + name + ' ') >= 0) hits.push(stu);
+    });
+    if (!hits.length) return null;
+    hits.sort(function (a, b) { return foldPerson(b.name).length - foldPerson(a.name).length; });
+    if (hits.length === 1) return hits[0];
+    if (foldPerson(hits[0].name).length > foldPerson(hits[1].name).length) return hits[0];
+    return null;
+  }
+
+  function cleanOrderWho(raw) {
+    var text = String(raw || '').replace(/\s+/g, ' ').trim();
+    text = text.replace(/[)\].,;:]+$/g, '').trim();
+    var cut = text.indexOf('(');
+    if (cut >= 0) text = text.slice(0, cut).trim();
+    text = text.replace(/\s+\d{2}(?:[_\d]+)?$/, '').trim();
+    text = text.replace(/[\s,.;:\-]+$/g, '').trim();
+    return text;
+  }
+
+  function orderNoteKind(text) {
+    var raw = String(text || '').replace(/\s+/g, ' ').trim();
+    if (!raw) return null;
+    var folded = foldPerson(raw);
+    if (folded === 'phuc yen' || folded === 'hv phuc yen' || folded === 'hoc vien py' || folded === 'hv py' || folded === 'py') {
+      return { mode: 'branch' };
+    }
+    var plus = raw.match(/\+\s*1\s*t[uừ]\s+(.+)$/i);
+    var received = raw.match(/nh[ậa]n\s+c[ủu]a\s+(.+)$/i);
+    var temp = raw.match(/l[eê]n\s+t[aạ]m\s+đ[oơ]n\s+cho\s+(?:hv\s+)?(.+)$/i) ||
+      raw.match(/l[eê]n\s+t[aạ]m\s*\+\s*1\s+cho\s+(.+)$/i) ||
+      raw.match(/chuy[eể]n\s+cho\s+(.+)$/i) ||
+      raw.match(/l[eê]n\s+cho\s+(.+)$/i);
+    var who = '';
+    var mode = '';
+    if (plus) { mode = 'plus'; who = cleanOrderWho(plus[1]); }
+    else if (received) { mode = 'plus'; who = cleanOrderWho(received[1]); }
+    else if (temp) { mode = 'temp'; who = cleanOrderWho(temp[1]); }
+    else return null;
+    if (!who) return null;
+    var pad = ' ' + folded + ' ';
+    var branch = pad.indexOf(' phuc yen ') >= 0 || pad.indexOf(' hoc vien py ') >= 0 || pad.indexOf(' hv py ') >= 0;
+    return { mode: mode, who: who, branch: branch };
+  }
+
+  function orderNoteRows(stu, openKey) {
+    var items = [];
+    var seen = {};
+    var bags = stu && stu.curriculum && typeof stu.curriculum === 'object' && !Array.isArray(stu.curriculum) ? stu.curriculum : null;
+    if (bags) {
+      Object.keys(bags).forEach(function (key) {
+        var bag = bags[key];
+        if (!bag || typeof bag !== 'object' || Array.isArray(bag)) return;
+        if (cleanOrderHold(bag.orderHold)) return;
+        var text = String(bag.pecPass || '').replace(/\s+/g, ' ').trim();
+        if (!text) return;
+        items.push({ key: key, text: text });
+        seen[key] = text;
+      });
+    }
+    var root = String(stu && stu.pecPass || '').replace(/\s+/g, ' ').trim();
+    if (!root || !openKey || seen[openKey] === root) return items;
+    var openBag = bags && bags[openKey];
+    if (openBag && cleanOrderHold(openBag.orderHold)) return items;
+    var openText = openBag && typeof openBag === 'object' ? String(openBag.pecPass || '').replace(/\s+/g, ' ').trim() : '';
+    if (!openBag || openText === root) items.push({ key: openKey, text: root });
+    return items;
+  }
+
+  function clearOrderNote(stu, key, text) {
+    var note = String(text || '').replace(/\s+/g, ' ').trim();
+    if (!note || !stu) return;
+    var bag = stu.curriculum && stu.curriculum[key];
+    if (bag && String(bag.pecPass || '').replace(/\s+/g, ' ').trim() === note) bag.pecPass = '';
+    if (String(stu.pecPass || '').replace(/\s+/g, ' ').trim() === note) stu.pecPass = '';
+  }
+
+  function writeOrderHold(stu, key, hold, openKey) {
+    if (!stu || !key) return false;
+    if (!stu.curriculum || typeof stu.curriculum !== 'object' || Array.isArray(stu.curriculum)) stu.curriculum = {};
+    var existing = stu.curriculum[key];
+    if (existing && (typeof existing !== 'object' || Array.isArray(existing))) existing = null;
+    if (cleanOrderHold(existing && existing.orderHold)) return false;
+    var seed = {};
+    if (existing) {
+      seed.bookStatus = existing.bookStatus;
+      seed.bookStatusAt = existing.bookStatusAt;
+      seed.books = existing.books;
+      seed.pecMode = existing.pecMode;
+      seed.pecUser = existing.pecUser;
+      seed.pecPass = existing.pecPass;
+      if (existing.pecOn === true) seed.pecOn = true;
+    } else if (key === openKey) {
+      seed.bookStatus = stu.bookStatus;
+      seed.bookStatusAt = stu.bookStatusAt;
+      seed.pecMode = stu.pecMode;
+      seed.pecUser = stu.pecUser;
+      seed.pecPass = stu.pecPass;
+    }
+    seed.orderHold = hold;
+    var next = normalizeBook(seed);
+    if (!next.orderHold) return false;
+    stu.curriculum[key] = next;
+    if (key === openKey) {
+      stu.bookStatus = next.bookStatus;
+      stu.pecMode = next.pecMode;
+      stu.pecUser = next.pecUser;
+      stu.pecPass = next.pecPass;
+    }
+    return true;
+  }
+
+  function adoptOrderNotes(classes) {
+    if (!Array.isArray(classes)) return;
+    var everyone = [];
+    classes.forEach(function (cls) {
+      (cls && cls.students || []).forEach(function (stu) {
+        if (stu && stu.id && stu.name) everyone.push(stu);
+      });
+    });
+    classes.forEach(function (cls) {
+      if (!cls || !Array.isArray(cls.students)) return;
+      var openKey = levelKey(currentLevel(cls));
+      var students = [];
+      cls.students.forEach(function (stu) { if (stu && stu.id) students.push(stu); });
+      var plans = [];
+      var branches = [];
+      students.forEach(function (stu) {
+        orderNoteRows(stu, openKey).forEach(function (item) {
+          var parsed = orderNoteKind(item.text);
+          if (!parsed) return;
+          if (parsed.mode === 'branch') {
+            branches.push({ stu: stu, key: item.key, text: item.text });
+            return;
+          }
+          var named = personMatch(students, parsed.who) || personMatch(everyone, parsed.who);
+          if (!named) return;
+          var source = stu;
+          var target = named;
+          if (named.id === stu.id) {
+            source = personInText(students, item.text, stu.id);
+            target = stu;
+            if (!source) return;
+          }
+          var inClass = false;
+          students.forEach(function (mate) { if (mate.id === target.id) inClass = true; });
+          plans.push({
+            source: source,
+            owner: stu,
+            key: item.key,
+            text: item.text,
+            targetId: inClass ? target.id : '',
+            targetName: String(target.name || '').replace(/\s+/g, ' ').trim(),
+            mode: parsed.mode,
+            reason: parsed.mode === 'temp' && parsed.branch ? 'other-branch' : ''
+          });
+        });
+      });
+      plans.forEach(function (plan) {
+        var hold = { mode: plan.mode, targetName: plan.targetName };
+        if (plan.targetId) hold.targetId = plan.targetId;
+        if (plan.reason) hold.reason = plan.reason;
+        if (writeOrderHold(plan.source, plan.key, hold, openKey)) clearOrderNote(plan.owner, plan.key, plan.text);
+      });
+      branches.forEach(function (item) {
+        var hit = null;
+        students.forEach(function (stu) {
+          var bag = stu.curriculum && stu.curriculum[item.key];
+          var hold = cleanOrderHold(bag && bag.orderHold);
+          if (!hold || hold.targetId !== item.stu.id) return;
+          hit = { stu: stu, key: item.key };
+        });
+        if (!hit) return;
+        clearOrderNote(item.stu, item.key, item.text);
+        var bag = hit.stu.curriculum && hit.stu.curriculum[hit.key];
+        var hold = bag && bag.orderHold;
+        if (!hold || hold.mode !== 'temp' || hold.reason) return;
+        hold.reason = 'other-branch';
+        hit.stu.curriculum[hit.key] = normalizeBook(bag);
+      });
+    });
   }
 
   function bookBought(rec) {
@@ -1710,6 +1975,19 @@
     var d = new Date(iso);
     if (isNaN(d.getTime())) return false;
     return monthKey(d) === key;
+  }
+
+  function notePayback(stu) {
+    var notes = stu && Array.isArray(stu.notes) ? stu.notes : [];
+    for (var i = 0; i < notes.length; i++) {
+      if (/đóng\s*bù/i.test(String(notes[i] && notes[i].text || ''))) return true;
+    }
+    return false;
+  }
+
+  function bookSettled(stu, slot) {
+    if (slot && String(slot.payNote || '').trim()) return true;
+    return notePayback(stu);
   }
 
   function curriculumMonthStats(classes, key) {
@@ -1748,7 +2026,8 @@
           catalog.forEach(function (book, index) {
             var slot = rec.books && rec.books[index] ? rec.books[index] : null;
             if (!slot) return;
-            if (slot.status === 'issued-unpaid') {
+            var settled = slot.status === 'issued-unpaid' && bookSettled(stu, slot);
+            if (slot.status === 'issued-unpaid' && !settled) {
               debtBooks += 1;
               debtRevenue += book.price;
               bucket.debtBooks += 1;
@@ -1768,7 +2047,7 @@
               bucket.soldBooks += 1;
               bucket.revenue += book.price;
               studentPaid = true;
-            } else if (slot.status === 'issued-unpaid') {
+            } else if (slot.status === 'issued-unpaid' && !settled) {
               unpaid += 1;
               unpaidRevenue += book.price;
               bucket.unpaid += 1;
@@ -1802,6 +2081,141 @@
       pending: pending,
       cms: cms
     };
+  }
+
+  function stockCatalog() {
+    var seen = {};
+    var list = [];
+    GRADES.forEach(function (grade) {
+      curriculumBooks(grade).forEach(function (book) {
+        if (!book || !book.name || seen[book.name]) return;
+        seen[book.name] = true;
+        list.push({ name: book.name, price: book.price });
+      });
+    });
+    return list;
+  }
+
+  function cleanBookGap(raw) {
+    var out = {};
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+    Object.keys(raw).forEach(function (name) {
+      var key = String(name || '').trim();
+      if (!key) return;
+      var qty = Math.round(Number(raw[name]));
+      if (!(qty < 0)) return;
+      if (qty < -999) qty = -999;
+      out[key] = qty;
+    });
+    return out;
+  }
+
+  function bookGapTable(gap) {
+    var stored = cleanBookGap(gap);
+    var catalog = stockCatalog();
+    var priceOf = {};
+    catalog.forEach(function (book) { priceOf[book.name] = book.price; });
+    var names = catalog.map(function (book) { return book.name; });
+    Object.keys(stored).forEach(function (name) {
+      if (priceOf[name] == null) names.push(name);
+    });
+    var rows = [];
+    var missing = 0;
+    var debt = 0;
+    names.forEach(function (name) {
+      var qty = stored[name] || 0;
+      if (!(qty < 0)) return;
+      var price = priceOf[name] == null ? 0 : priceOf[name];
+      var money = qty * price;
+      rows.push({ name: name, price: price, qty: qty, money: money });
+      if (qty < 0) {
+        missing += -qty;
+        debt += -money;
+      }
+    });
+    return { rows: rows, missing: missing, debt: debt };
+  }
+
+  function unpaidBookRows(classes) {
+    var rows = [];
+    (classes || []).forEach(function (cls) {
+      if (!cls) return;
+      var className = currentName(cls);
+      var levels = cls.levelHistory && cls.levelHistory.length ? cls.levelHistory : [currentLevel(cls)];
+      (cls.students || []).forEach(function (stu) {
+        if (!stu) return;
+        var books = [];
+        var money = 0;
+        var payNotes = [];
+        var open = 0;
+        levels.forEach(function (level) {
+          if (!level) return;
+          var catalog = classLevelBooks(cls, level);
+          if (!catalog.length) return;
+          var rec = bookOf(stu, level);
+          catalog.forEach(function (book, index) {
+            var slot = rec.books && rec.books[index] ? rec.books[index] : null;
+            if (!slot || slot.status !== 'issued-unpaid') return;
+            if (!String(slot.payNote || '').trim() && notePayback(stu)) return;
+            var title = String(book.name || '').trim() || '?';
+            books.push(title);
+            var pay = String(slot.payNote || '').trim();
+            if (pay) {
+              if (payNotes.indexOf(pay) < 0) payNotes.push(pay);
+            } else {
+              money += Number(book.price) || 0;
+              open += 1;
+            }
+          });
+        });
+        if (!books.length) return;
+        rows.push({
+          id: stu.id,
+          classId: cls.id,
+          name: String(stu.name || '').trim(),
+          className: className,
+          books: books,
+          money: money,
+          payNote: payNotes.join(' · '),
+          settled: open === 0
+        });
+      });
+    });
+    rows.sort(function (a, b) {
+      var byClass = String(a.className || '').localeCompare(String(b.className || ''), 'vi');
+      if (byClass) return byClass;
+      return String(a.name || '').localeCompare(String(b.name || ''), 'vi');
+    });
+    return rows;
+  }
+
+  function bookGapFromUnpaid(classes) {
+    var counts = {};
+    (classes || []).forEach(function (cls) {
+      if (!cls) return;
+      var levels = cls.levelHistory && cls.levelHistory.length ? cls.levelHistory : [currentLevel(cls)];
+      (cls.students || []).forEach(function (stu) {
+        if (!stu) return;
+        levels.forEach(function (level) {
+          if (!level) return;
+          var catalog = classLevelBooks(cls, level);
+          if (!catalog.length) return;
+          var rec = bookOf(stu, level);
+          catalog.forEach(function (book, index) {
+            var slot = rec.books && rec.books[index] ? rec.books[index] : null;
+            if (!slot || slot.status !== 'issued-unpaid' || bookSettled(stu, slot)) return;
+            var name = String(book.name || '').trim();
+            if (!name) return;
+            counts[name] = (counts[name] || 0) + 1;
+          });
+        });
+      });
+    });
+    var out = {};
+    Object.keys(counts).forEach(function (name) {
+      if (counts[name] > 0) out[name] = -counts[name];
+    });
+    return out;
   }
 
   function curriculumFresh(classes, now) {
@@ -3916,11 +4330,20 @@
     curriculumName: curriculumName,
     formatVnd: formatVnd,
     BOOK_STATUS: BOOK_STATUS,
+    ORDER_REASONS: ORDER_REASONS,
     levelKey: levelKey,
+    cleanOrderHold: cleanOrderHold,
     normalizeBook: normalizeBook,
     bookOf: bookOf,
+    adoptOrderNotes: adoptOrderNotes,
     bookBought: bookBought,
     curriculumMonthStats: curriculumMonthStats,
+    stockCatalog: stockCatalog,
+    cleanBookGap: cleanBookGap,
+    bookGapTable: bookGapTable,
+    unpaidBookRows: unpaidBookRows,
+    bookSettled: bookSettled,
+    bookGapFromUnpaid: bookGapFromUnpaid,
     curriculumFresh: curriculumFresh,
     classFace: classFace,
     sessionDateText: sessionDateText,
